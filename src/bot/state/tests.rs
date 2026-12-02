@@ -803,7 +803,7 @@ fn abandoning_a_submission_prompt_restores_the_student_menu() {
 
     assert_eq!(
         flow.abandon_notice(),
-        Some((texts::ACTION_CANCELLED, student_keyboard()))
+        Some((texts::ACTION_CANCELLED, RestoredMenu::Student))
     );
 }
 
@@ -816,7 +816,7 @@ fn abandoning_the_choice_of_subjects_cancels_it_with_the_student_menu() {
 
     assert_eq!(
         flow.abandon_notice(),
-        Some((texts::ACTION_CANCELLED, student_keyboard()))
+        Some((texts::ACTION_CANCELLED, RestoredMenu::Student))
     );
 }
 
@@ -849,7 +849,7 @@ fn abandoning_assignment_creation_discards_the_draft() {
     for (index, flow) in flows.iter().enumerate() {
         assert_eq!(
             flow.abandon_notice(),
-            Some((texts::DRAFT_DISCARDED, teacher_keyboard())),
+            Some((texts::DRAFT_DISCARDED, RestoredMenu::Staff)),
             "{index}"
         );
     }
@@ -890,7 +890,7 @@ fn abandoning_a_teacher_text_step_cancels_it_with_the_teacher_menu() {
     for (index, flow) in flows.iter().enumerate() {
         assert_eq!(
             flow.abandon_notice(),
-            Some((texts::ACTION_CANCELLED, teacher_keyboard())),
+            Some((texts::ACTION_CANCELLED, RestoredMenu::Staff)),
             "{index}"
         );
     }
@@ -1163,7 +1163,7 @@ fn an_abandoned_admin_step_returns_the_menu_only_if_it_was_hidden() {
     for flow in hidden {
         assert_eq!(
             FlowState::Admin(flow).abandon_notice(),
-            Some((texts::ACTION_CANCELLED, crate::bot::views::admin_keyboard()))
+            Some((texts::ACTION_CANCELLED, RestoredMenu::Admin))
         );
     }
 

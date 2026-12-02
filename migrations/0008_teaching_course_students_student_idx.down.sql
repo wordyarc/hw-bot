@@ -1,0 +1,1 @@
+drop index if exists teaching_course_students_student_id_idx;

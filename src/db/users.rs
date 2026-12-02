@@ -398,16 +398,6 @@ pub async fn course_roster(
             join assignments on assignments.id = issued.assignment_id
             where issued.teaching_course_id = $1
               and assignments.published_at is not null
-        ), accepted as (
-            select submissions.student_id,
-                   count(distinct submissions.assignment_id) as assignments
-            from submissions
-            join users on users.id = submissions.student_id
-            join issued
-              on issued.assignment_id = submissions.assignment_id
-             and issued.student_group_id = users.student_group_id
-            where submissions.status = 'accepted'
-            group by submissions.student_id
         )
         select
             student_groups.code as group_code,
@@ -427,7 +417,15 @@ pub async fn course_roster(
           on participant.teaching_course_id = course_groups.teaching_course_id
          and participant.student_group_id = student_groups.id
         left join users on users.id = participant.student_id
-        left join accepted on accepted.student_id = users.id
+        left join lateral (
+            select count(distinct submissions.assignment_id) as assignments
+            from submissions
+            join issued
+              on issued.assignment_id = submissions.assignment_id
+             and issued.student_group_id = users.student_group_id
+            where submissions.student_id = users.id
+              and submissions.status = 'accepted'
+        ) accepted on true
         where course_groups.teaching_course_id = $1
         order by student_groups.code, users.display_name, users.id
         limit $2 offset $3

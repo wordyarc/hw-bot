@@ -16,9 +16,11 @@ use super::callbacks::{
 };
 use super::context::{ActorChat, BotContext, Chat, Deps, TextStep};
 use super::errors::{BotError, finish_handler};
-use super::state::{ActiveForm, BotDialogue, BotState, FlowState, ReviewOrigin, ScreenState};
+use super::state::{
+    ActiveForm, BotDialogue, BotState, FlowState, RestoredMenu, ReviewOrigin, ScreenState,
+};
 use super::texts;
-use super::views::{MenuAction, menu_action, send_stale_button, teacher_keyboard};
+use super::views::{MenuAction, admin_keyboard, menu_action, send_stale_button, student_keyboard};
 use crate::domain::{Role, SubmissionKind, TelegramUserId};
 use crate::pagination::{PageRequest, ROSTER_PAGE_SIZE};
 use crate::telegram::is_invalid_token;
@@ -112,13 +114,13 @@ async fn abandon_flow(
     let BotState::Flow(flow) = state else {
         return Ok(());
     };
-    let Some((text, keyboard)) = flow.abandon_notice() else {
+    let Some((text, menu)) = flow.abandon_notice() else {
         return Ok(());
     };
-    let keyboard = if keyboard == teacher_keyboard() {
-        chat.menu_keyboard(telegram_user_id).await
-    } else {
-        keyboard
+    let keyboard = match menu {
+        RestoredMenu::Student => student_keyboard(),
+        RestoredMenu::Staff => chat.menu_keyboard(telegram_user_id).await,
+        RestoredMenu::Admin => admin_keyboard(),
     };
     bot.send_message(chat_id, text)
         .reply_markup(keyboard)

@@ -151,7 +151,7 @@ impl AdminService {
     ) -> AppResult<User> {
         let mut tx = self.pool.begin().await?;
         let admin = load_admin(&mut *tx, actor, "rename student").await?;
-        let student = lock_student(&mut tx, student_id).await?.0;
+        let student = lock_student_for_update(&mut tx, student_id).await?.0;
         let renamed = student.renamed(display_name)?;
         db::users::update_display_name(&mut *tx, student_id, renamed.display_name().as_str())
             .await?;
@@ -193,7 +193,7 @@ impl AdminService {
     pub async fn change_student_group(&self, command: ChangeStudentGroup) -> AppResult<()> {
         let mut tx = self.pool.begin().await?;
         let admin = load_admin(&mut *tx, command.actor, "change student group").await?;
-        lock_student(&mut tx, command.student_id).await?;
+        lock_student_for_update(&mut tx, command.student_id).await?;
         ensure_no_submissions(&mut tx, command.student_id, None).await?;
         let group = db::academic::find_student_group_by_id(&mut *tx, command.group_id)
             .await?
@@ -229,7 +229,7 @@ impl AdminService {
     ) -> AppResult<()> {
         let mut tx = self.pool.begin().await?;
         let admin = load_admin(&mut *tx, actor, "remove student from course").await?;
-        lock_student(&mut tx, student_id).await?;
+        lock_student_for_update(&mut tx, student_id).await?;
         ensure_no_submissions(&mut tx, student_id, Some(course_id)).await?;
         if !db::enrollments::remove(&mut *tx, student_id, course_id).await? {
             return Err(AppError::NotFound {
@@ -690,7 +690,7 @@ async fn find_student(
         .required("student")
 }
 
-async fn lock_student(
+async fn lock_student_for_update(
     connection: &mut PgConnection,
     student_id: UserId,
 ) -> AppResult<(User, StudentGroupId)> {

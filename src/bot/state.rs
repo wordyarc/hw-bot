@@ -2,14 +2,14 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use teloxide::dispatching::dialogue::{Dialogue, InMemStorage};
-use teloxide::types::{KeyboardMarkup, MessageId};
+use teloxide::types::MessageId;
 
 use super::assignment_form::{AssignmentText, DraftAssignment, IssuedGroups, TermsForm, TermsStep};
 use super::callbacks::ReplayableAction;
 use super::form::InputMode;
 use super::makeup_form::{MakeupForm, MakeupStep};
 use super::texts;
-use super::views::{MenuAction, admin_keyboard, student_keyboard, teacher_keyboard};
+use super::views::MenuAction;
 use crate::domain::{
     AssignmentId, EducationLevel, Grading, InviteGeneration, LatePenalty, MaxScore, ReviewDecision,
     ReviewScore, StoredFileId, StudentGroupId, SubjectId, SubmissionId, TeachingCourseId,
@@ -680,6 +680,13 @@ impl AdminFlow {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RestoredMenu {
+    Student,
+    Staff,
+    Admin,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum MakeupConsent {
     Withheld,
     Given,
@@ -803,24 +810,24 @@ pub(super) enum FlowState {
 }
 
 impl FlowState {
-    pub(super) fn abandon_notice(&self) -> Option<(&'static str, KeyboardMarkup)> {
+    pub(super) fn abandon_notice(&self) -> Option<(&'static str, RestoredMenu)> {
         let notice = match self {
             Self::AwaitingSubmission { .. } | Self::ChoosingSubjects { .. } => {
-                (texts::ACTION_CANCELLED, student_keyboard())
+                (texts::ACTION_CANCELLED, RestoredMenu::Student)
             }
             Self::AwaitingAssignmentTitle { .. }
             | Self::AwaitingAssignmentBody { .. }
             | Self::ChoosingAssignmentGroups { .. }
             | Self::AwaitingAssignmentMaxAttempts { .. }
             | Self::ChoosingGrading { .. }
-            | Self::AwaitingMaxScore { .. } => (texts::DRAFT_DISCARDED, teacher_keyboard()),
+            | Self::AwaitingMaxScore { .. } => (texts::DRAFT_DISCARDED, RestoredMenu::Staff),
             Self::AwaitingReviewScore { .. }
             | Self::AwaitingReviewComment { .. }
             | Self::AwaitingBulkReviewComment { .. }
             | Self::AwaitingAssignmentFile { .. }
-            | Self::AwaitingAttemptAmount { .. } => (texts::ACTION_CANCELLED, teacher_keyboard()),
+            | Self::AwaitingAttemptAmount { .. } => (texts::ACTION_CANCELLED, RestoredMenu::Staff),
             Self::Admin(flow) if flow.hides_bottom_menu() => {
-                (texts::ACTION_CANCELLED, admin_keyboard())
+                (texts::ACTION_CANCELLED, RestoredMenu::Admin)
             }
             Self::Admin(_) => return None,
             Self::ChoosingRegistrationGroup { .. }
