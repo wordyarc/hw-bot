@@ -37,6 +37,7 @@ pub struct ClaimedReviewNotification {
     pub review_comment: String,
     pub kind: SubmissionKind,
     pub grade: Option<Grade>,
+    pub reviewer_name: String,
     pub attempt_count: u32,
     pub lease_token: Uuid,
 }
@@ -125,9 +126,10 @@ pub async fn claim_next(
             lease_token = $2,
             lease_expires_at = $3,
             attempt_count = notification.attempt_count + 1
-        from next_notification, submissions
+        from next_notification, submissions, users reviewer
         where notification.id = next_notification.id
           and submissions.id = notification.submission_id
+          and reviewer.id = submissions.reviewed_by
         returning
             notification.id,
             notification.submission_id,
@@ -144,6 +146,7 @@ pub async fn claim_next(
             submissions.penalty_deducted_from,
             submissions.work_score,
             submissions.course_total_penalty,
+            reviewer.display_name as reviewer_name,
             notification.attempt_count,
             notification.lease_token as "lease_token!"
         "#,
@@ -254,6 +257,7 @@ struct ClaimedReviewNotificationRow {
     penalty_deducted_from: Option<String>,
     work_score: Option<i16>,
     course_total_penalty: Option<i16>,
+    reviewer_name: String,
     attempt_count: i32,
     lease_token: Uuid,
 }
@@ -286,6 +290,7 @@ impl TryFrom<ClaimedReviewNotificationRow> for ClaimedReviewNotification {
                 }
                 .parts()?,
             )?,
+            reviewer_name: row.reviewer_name,
             attempt_count: checked_num_cast(ATTEMPT_COUNT, row.attempt_count)?,
             lease_token: row.lease_token,
         })

@@ -81,6 +81,7 @@ impl NotificationWorker {
             &notification.subject_name,
             &notification.assignment_title,
             notification.grade,
+            &notification.reviewer_name,
             &notification.review_comment,
         );
 
@@ -257,6 +258,7 @@ fn render_review_notification(
     subject_name: &str,
     assignment_title: &str,
     grade: Option<Grade>,
+    reviewer_name: &str,
     review_comment: &str,
 ) -> String {
     let verdict = match outcome {
@@ -269,6 +271,7 @@ fn render_review_notification(
         assignment_title,
         kind,
         grade,
+        reviewer_name,
         review_comment,
     );
 
@@ -296,8 +299,13 @@ fn after(now: DateTime<Utc>, delay: Duration) -> DateTime<Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{DeductedFrom, LatePenalty, LatePolicy};
+    use crate::domain::{
+        ASSIGNMENT_TITLE_MAX_LEN, DISPLAY_NAME_MAX_LEN, DeductedFrom, LatePenalty, LatePolicy,
+        SUBJECT_NAME_MAX_LEN, USER_TEXT_MAX_LEN,
+    };
     use crate::test_support::logs::LogBuffer;
+
+    const REVIEWER: &str = "Мария Петровна";
 
     #[test]
     fn review_message_is_bounded_by_telegram_limit() {
@@ -307,11 +315,67 @@ mod tests {
             "Backend development",
             "Ownership",
             None,
+            REVIEWER,
             &"🦀".repeat(MESSAGE_LIMIT),
         );
 
         assert!(message.encode_utf16().count() <= MESSAGE_LIMIT);
         assert!(message.ends_with("..."));
+    }
+
+    #[test]
+    fn both_verdicts_name_the_reviewer() {
+        for outcome in [ReviewOutcome::Accepted, ReviewOutcome::Rejected] {
+            let message = render_review_notification(
+                outcome,
+                SubmissionKind::Regular,
+                "Backend development",
+                "Ownership",
+                None,
+                REVIEWER,
+                "Хорошо",
+            );
+
+            assert!(
+                message.contains(&texts::reviewer_line(REVIEWER)),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_reviewer_is_named_before_the_comment() {
+        let message = accepted(None);
+
+        let reviewer = message.find(&texts::reviewer_line(REVIEWER)).unwrap();
+        let comment = message.find(texts::REVIEW_COMMENT_HEADER).unwrap();
+        assert!(reviewer < comment, "{message}");
+    }
+
+    #[test]
+    fn only_the_comment_is_cut_when_every_heading_is_at_its_limit() {
+        let late = LatePolicy::new(1, 100, 1, DeductedFrom::WorkScore)
+            .unwrap()
+            .late_penalty(1);
+        let grade = Grade::new(99, 100, late);
+        let reviewer = "🦉".repeat(DISPLAY_NAME_MAX_LEN);
+
+        let message = render_review_notification(
+            ReviewOutcome::Accepted,
+            SubmissionKind::Regular,
+            &"📘".repeat(SUBJECT_NAME_MAX_LEN),
+            &"📚".repeat(ASSIGNMENT_TITLE_MAX_LEN),
+            Some(grade),
+            &reviewer,
+            &"🦀".repeat(USER_TEXT_MAX_LEN),
+        );
+
+        assert!(message.encode_utf16().count() <= MESSAGE_LIMIT);
+        assert!(message.contains(&grade_line(grade)), "{message}");
+        assert!(
+            message.contains(&format!("{}\n\n", texts::reviewer_line(&reviewer))),
+            "{message}"
+        );
     }
 
     #[test]
@@ -322,6 +386,7 @@ mod tests {
             "Backend development",
             "Ownership",
             None,
+            REVIEWER,
             "95/100",
         );
 
@@ -340,6 +405,7 @@ mod tests {
             "Backend development",
             "Ownership",
             grade,
+            REVIEWER,
             "Хорошо",
         )
     }

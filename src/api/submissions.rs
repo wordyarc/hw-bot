@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::ApiPath as Path;
 use crate::api::{Actor, ApiError, AppState, JsonBody};
-use crate::app::{SubmitHomework, WithdrawSubmission};
+use crate::app::{SubmissionWithReviewer, SubmitHomework, WithdrawSubmission};
 use crate::domain::{
     AssignmentId, DeductedFrom, Grade, Submission, SubmissionId, SubmissionKind, SubmissionStatus,
     UserId,
@@ -67,6 +67,12 @@ impl From<&Submission> for SubmissionResponse {
             work_score: submission.grade().map(Grade::work_score),
             course_total_penalty: submission.grade().map(Grade::course_total_penalty),
         }
+    }
+}
+
+impl From<&SubmissionWithReviewer> for SubmissionResponse {
+    fn from(item: &SubmissionWithReviewer) -> Self {
+        (&item.submission).into()
     }
 }
 

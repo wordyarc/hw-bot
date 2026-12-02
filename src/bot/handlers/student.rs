@@ -4,8 +4,8 @@ use teloxide::payloads::SendMessageSetters;
 use super::input::require_text_within;
 use super::reset_dialogue;
 use crate::app::{
-    AppError, ErrorCode, OpenedFile, StudentAssignment, SubmitHomework, WithdrawSubmission,
-    WithdrawalPreview,
+    AppError, ErrorCode, OpenedFile, StudentAssignment, SubmissionWithReviewer, SubmitHomework,
+    WithdrawSubmission, WithdrawalPreview,
 };
 use crate::bot::HandlerResult;
 use crate::bot::callbacks::PageTarget;
@@ -21,8 +21,7 @@ use crate::bot::views::{
     withdrawal_hint_keyboard,
 };
 use crate::domain::{
-    AssignmentId, MakeupOffer, Submission, SubmissionId, SubmissionKind, SubmissionStart,
-    USER_TEXT_MAX_LEN,
+    AssignmentId, MakeupOffer, SubmissionId, SubmissionKind, SubmissionStart, USER_TEXT_MAX_LEN,
 };
 use crate::pagination::{Page, PageRequest};
 
@@ -234,6 +233,7 @@ pub(super) async fn show_assignment(
     let action = details
         .latest_submission
         .as_ref()
+        .map(|latest| &latest.submission)
         .filter(|latest| latest.is_pending_review())
         .map(|pending| AssignmentAction::Withdraw(pending.id()))
         .or(submit.map(AssignmentAction::Submit));
@@ -279,7 +279,8 @@ async fn send_assignment_files(screen: ActorChat<'_>, files: &[OpenedFile]) -> H
     Ok(())
 }
 
-async fn send_submission(screen: ActorChat<'_>, submission: &Submission) -> HandlerResult {
+async fn send_submission(screen: ActorChat<'_>, item: &SubmissionWithReviewer) -> HandlerResult {
+    let submission = &item.submission;
     let grade = texts::grade_line(submission.kind(), submission.grade());
     let status = match submission.withdrawn_at() {
         Some(at) => texts::withdrawn_status(&screen.timezone().format_moment(at)),
@@ -289,6 +290,7 @@ async fn send_submission(screen: ActorChat<'_>, submission: &Submission) -> Hand
         submission.attempt_number(),
         &status,
         grade.as_deref(),
+        item.reviewer_name.as_deref(),
         submission.content().as_str(),
         submission.review_comment().map(|comment| comment.as_str()),
     );

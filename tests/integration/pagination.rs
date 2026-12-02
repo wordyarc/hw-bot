@@ -223,7 +223,8 @@ async fn the_card_carries_only_the_latest_attempt() {
 
     let latest = details
         .latest_submission
-        .expect("the newest attempt is on the card");
+        .expect("the newest attempt is on the card")
+        .submission;
     assert_eq!(latest.attempt_number() as usize, PAGE_SIZE + 1);
 }
 
@@ -246,8 +247,8 @@ async fn submission_history_is_paged_newest_first() {
         first
             .items
             .windows(2)
-            .all(|pair| pair[0].attempt_number() > pair[1].attempt_number())
+            .all(|pair| pair[0].submission.attempt_number() > pair[1].submission.attempt_number())
     );
-    assert_eq!(last.items[0].attempt_number(), 1);
+    assert_eq!(last.items[0].submission.attempt_number(), 1);
     assert_eq!(last.next_page, None);
 }

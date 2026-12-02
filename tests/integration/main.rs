@@ -28,6 +28,7 @@ mod review_api;
 mod review_queue;
 mod sandbox_review;
 mod student_contacts;
+mod student_history;
 mod student_read_api;
 mod student_review_queue;
 mod submission_repository;

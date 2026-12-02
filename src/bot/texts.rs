@@ -525,14 +525,18 @@ pub fn attempt(
     number: u16,
     status: &str,
     grade: Option<&str>,
+    reviewer: Option<&str>,
     content: &str,
     comment: Option<&str>,
 ) -> String {
+    let reviewer = reviewer
+        .map(|name| format!("\n{}", reviewer_line(name)))
+        .unwrap_or_default();
     let comment = comment
         .map(|comment| format!("\n\n{REVIEW_COMMENT_HEADER}\n{comment}"))
         .unwrap_or_default();
     format!(
-        "{}\n\n{content}{comment}",
+        "{}{reviewer}\n\n{content}{comment}",
         attempt_line(number, status, grade)
     )
 }
@@ -1428,14 +1432,20 @@ pub fn review_notification(
     title: &str,
     kind: SubmissionKind,
     grade: Option<Grade>,
+    reviewer: &str,
     comment: &str,
 ) -> String {
     let grade = grade_line(kind, grade)
         .map(|line| format!("\n{line}"))
         .unwrap_or_default();
     format!(
-        "{verdict}\n📘 Предмет: {subject}\n📚 Задание: {title}{grade}\n\n{REVIEW_COMMENT_HEADER}\n{comment}"
+        "{verdict}\n📘 Предмет: {subject}\n📚 Задание: {title}{grade}\n{}\n\n{REVIEW_COMMENT_HEADER}\n{comment}",
+        reviewer_line(reviewer)
     )
+}
+
+pub fn reviewer_line(name: &str) -> String {
+    format!("🧑‍🏫 Преподаватель: {name}")
 }
 
 pub const MAKEUP_MARK: &str = "🩹 Досдача";
@@ -1515,6 +1525,32 @@ mod tests {
 
     fn out_of(score: impl Display, max_score: impl Display) -> String {
         format!("{score} из {max_score}")
+    }
+
+    #[test]
+    fn a_reviewed_attempt_names_the_reviewer_before_the_submission() {
+        let text = attempt(
+            1,
+            "status",
+            None,
+            Some("Мария Петровна"),
+            "pull/1",
+            Some("Ок"),
+        );
+
+        let reviewer = text.find(&reviewer_line("Мария Петровна")).unwrap();
+        assert!(reviewer < text.find("pull/1").unwrap(), "{text}");
+    }
+
+    #[test]
+    fn an_attempt_without_a_reviewer_has_no_reviewer_line() {
+        let named = attempt(1, "status", None, Some("Мария Петровна"), "pull/1", None);
+        let line = format!("\n{}", reviewer_line("Мария Петровна"));
+
+        assert_eq!(
+            named.replace(&line, ""),
+            attempt(1, "status", None, None, "pull/1", None)
+        );
     }
 
     #[test]

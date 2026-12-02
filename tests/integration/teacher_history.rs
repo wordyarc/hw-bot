@@ -1,7 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use hw_bot::app::{
     Actor, AppError, AppResult, ChangeTerms, ErrorCode, GrantExtraAttempts, StudentAssignments,
-    StudentWork, TeacherAttempt, WithdrawSubmission,
+    StudentWork, TeacherAttempt,
 };
 use hw_bot::db;
 use hw_bot::domain::{
@@ -79,18 +79,6 @@ async fn accept(app: &TestApp, submission: Uuid) {
     app.review(submission, app.teacher(), "accept", "Зачтено")
         .await
         .ok();
-}
-
-async fn withdraw(app: &TestApp, submission: Uuid) {
-    app.application
-        .submissions
-        .withdraw(WithdrawSubmission {
-            submission_id: SubmissionId::from_uuid(submission),
-            actor: app.student_actor(),
-            withdrawn_at: Utc::now(),
-        })
-        .await
-        .expect("the student withdraws");
 }
 
 fn numbers(work: &StudentWork) -> Vec<u16> {
@@ -186,7 +174,7 @@ async fn every_status_is_listed_from_the_latest_submission() {
     let rejected = submit(&app, &assignment, "pull/1").await;
     reject_by(&app, rejected, &app.fixture.teacher, "Переделать").await;
     let withdrawn = submit(&app, &assignment, "pull/2").await;
-    withdraw(&app, withdrawn).await;
+    app.withdraw(withdrawn).await;
     let accepted = submit(&app, &assignment, "pull/3").await;
     app.review_with_score(accepted, app.teacher(), "accept", out_of(4, 10), "Ок")
         .await
@@ -357,7 +345,7 @@ async fn a_reviewer_removed_from_the_course_is_still_named() {
 async fn a_withdrawn_submission_is_listed_with_its_moment_and_without_a_review() {
     let app = TestApp::start().await;
     let submission = submit(&app, &app.fixture.assignment, "pull/secret").await;
-    withdraw(&app, submission).await;
+    app.withdraw(submission).await;
 
     let work = work(&app, &app.fixture.assignment).await;
 
@@ -378,7 +366,7 @@ async fn a_withdrawn_submission_is_listed_with_its_moment_and_without_a_review()
 async fn the_text_of_a_withdrawn_submission_is_refused() {
     let app = TestApp::start().await;
     let submission = submit(&app, &app.fixture.assignment, "pull/secret").await;
-    withdraw(&app, submission).await;
+    app.withdraw(submission).await;
 
     let error = attempt(&app, app.teacher_actor(), submission)
         .await
@@ -409,6 +397,20 @@ async fn a_rejected_submission_is_read_with_its_comment() {
         attempt.student_name,
         app.fixture.student.display_name().as_str()
     );
+}
+
+#[tokio::test]
+async fn a_submission_read_by_id_names_the_colleague_who_reviewed_it() {
+    let app = TestApp::start().await;
+    let colleague = app.add_course_teacher("Colleague").await;
+    let submission = submit(&app, &app.fixture.assignment, "pull/1").await;
+    reject_by(&app, submission, &colleague, "Переделать").await;
+
+    let attempt = attempt(&app, app.teacher_actor(), submission)
+        .await
+        .unwrap();
+
+    assert_eq!(attempt.reviewer_name.as_deref(), Some("Colleague"));
 }
 
 #[tokio::test]

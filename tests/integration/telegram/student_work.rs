@@ -341,7 +341,7 @@ async fn the_card_numbers_submissions_like_the_student_history() {
         .submissions
         .items
         .iter()
-        .map(|submission| submission.attempt_number())
+        .map(|item| item.submission.attempt_number())
         .collect();
     assert_eq!(row_numbers(&cards[0]), student_numbers);
 }

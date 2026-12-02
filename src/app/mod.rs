@@ -49,8 +49,8 @@ pub use crate::read_models::{
     GradeSheetCell, GradeSheetColumn, GradeSheetGroup, GradeSheetStudent, GradebookScore, LateMark,
     OfferedCourse, PendingSubmission, QueuePlace, RosterGroup, RosterStudent, ScoreCell,
     StoredSubject, StudentAssignmentState, StudentAssignments, StudentEnrollment, StudentListItem,
-    StudentWork, StudentWorkRow, SubjectQueue, TeacherAttempt, TeachingCourseDetails,
-    UndecidedAssignment, UserStatistics, VersionedAssignment,
+    StudentWork, StudentWorkRow, SubjectQueue, SubmissionWithReviewer, TeacherAttempt,
+    TeachingCourseDetails, UndecidedAssignment, UserStatistics, VersionedAssignment,
 };
 
 fn on_conflict<T>(result: DbResult<T>, conflict: AppError) -> AppResult<T> {

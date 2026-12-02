@@ -36,6 +36,7 @@ async fn successful_telegram_delivery_completes_notification() {
                 ASSIGNMENT_TITLE,
                 SubmissionKind::Regular,
                 None,
+                app.fixture.teacher.display_name().as_str(),
                 "95/100",
             )
         })))

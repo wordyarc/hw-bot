@@ -240,6 +240,7 @@ fn attempt_text(attempt: &TeacherAttempt, timezone: &BotTimezone) -> String {
             submission.attempt_number(),
             &status,
             grade.as_deref(),
+            attempt.reviewer_name.as_deref(),
             submission.content().as_str(),
             submission.review_comment().map(|comment| comment.as_str()),
         )
@@ -253,14 +254,15 @@ mod tests {
     use super::*;
     use crate::domain::{
         ASSIGNMENT_TITLE_MAX_LEN, CourseMakeup, DISPLAY_NAME_MAX_LEN, DeductedFrom, Grade,
-        LatePolicy, MAX_ATTEMPTS, MakeupPool, STUDENT_GROUP_CODE_MAX_LEN, SUBJECT_NAME_MAX_LEN,
-        Subject, SubjectId, SubmissionKind, SubmissionStatus, USER_TEXT_MAX_LEN,
+        LatePolicy, MAX_ATTEMPTS, MakeupPool, Review, ReviewDecision, STUDENT_GROUP_CODE_MAX_LEN,
+        SUBJECT_NAME_MAX_LEN, Subject, SubjectId, SubmissionKind, SubmissionStatus,
+        USER_TEXT_MAX_LEN,
     };
     use crate::pagination::Page;
     use crate::telegram::text::MESSAGE_LIMIT;
     use crate::test_support::{
-        assignment, course_for, history, named_student, student_group, subject, t0, teacher,
-        vladivostok,
+        assignment, course_for, history, named_student, student_group, subject, submission, t0,
+        teacher, vladivostok,
     };
 
     fn row(status: SubmissionStatus) -> StudentWorkRow {
@@ -427,5 +429,39 @@ mod tests {
             "{} units",
             card.encode_utf16().count()
         );
+    }
+
+    #[test]
+    fn the_full_text_of_a_reviewed_attempt_names_the_reviewer() {
+        let teacher = teacher(1);
+        let group = student_group("group");
+        let course = course_for(&group, &teacher);
+        let student = named_student(2, "Student", &group);
+        let work = assignment(&course, &teacher).published().build();
+        let mut sent = submission(&work, &student).build();
+        sent.review(
+            &work,
+            &course,
+            &teacher,
+            Review {
+                decision: ReviewDecision::Reject,
+                score: None,
+                comment: "Нет тестов".to_owned(),
+                reviewed_at: sent.submitted_at() + Duration::hours(1),
+            },
+        )
+        .unwrap();
+        let reviewer = teacher.display_name().as_str();
+        let attempt = TeacherAttempt {
+            subject: subject("Backend"),
+            assignment: work,
+            student_name: "Student".to_owned(),
+            submission: sent,
+            reviewer_name: Some(reviewer.to_owned()),
+        };
+
+        let text = attempt_text(&attempt, &vladivostok());
+
+        assert!(text.contains(&texts::reviewer_line(reviewer)), "{text}");
     }
 }

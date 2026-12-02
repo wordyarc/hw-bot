@@ -162,6 +162,57 @@ async fn the_history_shows_a_penalty_to_the_course_total_next_to_the_work_score(
 }
 
 #[tokio::test]
+async fn the_history_names_the_colleague_who_rejected_the_work() {
+    let app = TestApp::start().await;
+    let colleague = app.add_course_teacher("Colleague").await;
+    let submission = app.queued_submission(app.student(), "pull/1").await;
+    app.review(
+        submission,
+        colleague.telegram_user_id().as_i64(),
+        "reject",
+        "Переделать",
+    )
+    .await
+    .ok();
+    let telegram = TelegramScenario::new().await;
+    let (cancellation, mut task) = start_bot(&app, &telegram.server);
+
+    open_assignment(&app, &telegram, app.assignment()).await;
+    let history = telegram
+        .button_with_text(app.student(), texts::BUTTON_HISTORY)
+        .await;
+    telegram.click(app.student(), &history);
+    telegram.flush(app.student()).await;
+    stop_bot(cancellation, &mut task).await;
+
+    let sent: Vec<String> = telegram
+        .messages(app.student())
+        .iter()
+        .filter_map(|message| message["text"].as_str().map(str::to_owned))
+        .collect();
+    let header = texts::history_header(
+        app.fixture.subject.name().as_str(),
+        app.fixture.assignment.title().as_str(),
+    );
+    let opened = sent
+        .iter()
+        .position(|text| *text == header)
+        .unwrap_or_else(|| panic!("the history was not opened: {sent:#?}"));
+    let attempt = texts::attempt_line(
+        1,
+        texts::submission_status(SubmissionStatus::Rejected),
+        None,
+    );
+    let reviewer = texts::reviewer_line(colleague.display_name().as_str());
+    assert!(
+        sent[opened..]
+            .iter()
+            .any(|text| text.starts_with(&attempt) && text.contains(&reviewer)),
+        "{sent:#?}"
+    );
+}
+
+#[tokio::test]
 async fn an_old_submit_button_names_why_the_work_cannot_be_submitted_instead_of_asking_for_it() {
     let app = TestApp::start().await;
     let telegram = TelegramScenario::new().await;

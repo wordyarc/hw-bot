@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool};
 
 use crate::app::access::{
     ManagedAssignment, load_managed_assignment, load_managed_assignment_on, load_managed_course,
@@ -17,8 +17,8 @@ use crate::domain::{
 };
 use crate::pagination::{Page, PageRequest};
 use crate::read_models::{
-    AssignmentStudentSummary, StudentWork, StudentWorkRow, TeacherAttempt, TeachingCourseDetails,
-    VersionedAssignment,
+    AssignmentStudentSummary, StudentWork, StudentWorkRow, SubmissionWithReviewer, TeacherAttempt,
+    TeachingCourseDetails, VersionedAssignment,
 };
 
 #[derive(Clone, Debug)]
@@ -106,7 +106,7 @@ impl StudentAssignment {
 pub struct StudentAssignmentDetails {
     pub assignment: StudentAssignment,
     pub files: Vec<OpenedFile>,
-    pub latest_submission: Option<Submission>,
+    pub latest_submission: Option<SubmissionWithReviewer>,
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +125,7 @@ pub struct AssignmentStudents {
 pub struct AssignmentSubmissionHistory {
     pub subject_name: String,
     pub assignment_title: String,
-    pub submissions: Page<Submission>,
+    pub submissions: Page<SubmissionWithReviewer>,
 }
 
 #[derive(Clone, Debug)]
@@ -364,6 +364,9 @@ impl AssignmentService {
 
         let latest_submission =
             db::submissions::latest_for_student(&self.pool, assignment.id(), student.id()).await?;
+        let latest_submission = with_reviewers(&self.pool, latest_submission.into_iter().collect())
+            .await?
+            .pop();
         let files = db::files::list_stored_for_assignment(&self.pool, assignment.id())
             .await?
             .into_iter()
@@ -419,11 +422,10 @@ impl AssignmentService {
             .await?
             .required("subject")?
             .subject;
-        let submissions = Page::from_rows(
+        let submissions =
             db::submissions::list_for_student(&self.pool, assignment.id(), student.id(), page)
-                .await?,
-            page,
-        );
+                .await?;
+        let submissions = Page::from_rows(with_reviewers(&self.pool, submissions).await?, page);
         Ok(AssignmentSubmissionHistory {
             subject_name: subject.name().as_str().to_owned(),
             assignment_title: assignment.title().as_str().to_owned(),
@@ -470,6 +472,7 @@ impl AssignmentService {
             page,
         )
         .await?;
+        let submissions = with_reviewers(&mut *connection, submissions).await?;
         let (accepted, pending): (Vec<_>, Vec<_>) =
             db::submissions::accepted_or_pending_for_student(
                 &mut *connection,
@@ -483,13 +486,6 @@ impl AssignmentService {
             [_, _] => counted(&accepted),
             _ => None,
         };
-        let mut reviewers: Vec<UserId> = submissions
-            .iter()
-            .filter_map(Submission::reviewed_by)
-            .collect();
-        reviewers.sort_unstable();
-        reviewers.dedup();
-        let reviewer_names = db::users::display_names(&mut *connection, &reviewers).await?;
         let subject = db::academic::find_subject(&mut *connection, assignment.subject_id())
             .await?
             .required("subject")?
@@ -506,22 +502,25 @@ impl AssignmentService {
 
         let rows = submissions
             .into_iter()
-            .map(|submission| StudentWorkRow {
-                submission_id: submission.id(),
-                attempt_number: submission.attempt_number(),
-                kind: submission.kind(),
-                status: submission.status(),
-                submitted_at: submission.submitted_at(),
-                withdrawn_at: submission.withdrawn_at(),
-                grade: submission.grade(),
-                reviewer_name: submission
-                    .reviewed_by()
-                    .and_then(|reviewer| reviewer_names.get(&reviewer).cloned()),
-                review_comment: submission
-                    .review_comment()
-                    .map(|comment| comment.as_str().to_owned()),
-                counted: counted == Some(submission.id()),
-            })
+            .map(
+                |SubmissionWithReviewer {
+                     submission,
+                     reviewer_name,
+                 }| StudentWorkRow {
+                    submission_id: submission.id(),
+                    attempt_number: submission.attempt_number(),
+                    kind: submission.kind(),
+                    status: submission.status(),
+                    submitted_at: submission.submitted_at(),
+                    withdrawn_at: submission.withdrawn_at(),
+                    grade: submission.grade(),
+                    reviewer_name,
+                    review_comment: submission
+                        .review_comment()
+                        .map(|comment| comment.as_str().to_owned()),
+                    counted: counted == Some(submission.id()),
+                },
+            )
             .collect();
 
         Ok(StudentWork {
@@ -557,6 +556,13 @@ impl AssignmentService {
         if submission.status() == SubmissionStatus::Withdrawn {
             return Err(DomainError::SubmissionAlreadyWithdrawn.into());
         }
+        let SubmissionWithReviewer {
+            submission,
+            reviewer_name,
+        } = with_reviewers(&mut *connection, vec![submission])
+            .await?
+            .pop()
+            .required("submission")?;
         let student = db::users::find_by_id(&mut *connection, submission.student_id())
             .await?
             .required("student")?;
@@ -570,6 +576,7 @@ impl AssignmentService {
             assignment,
             student_name: student.display_name().as_str().to_owned(),
             submission,
+            reviewer_name,
         })
     }
 
@@ -745,4 +752,27 @@ pub(crate) async fn load_visible_assignment_for_student(
     }
 
     Ok((student, assignment))
+}
+
+async fn with_reviewers(
+    executor: impl PgExecutor<'_>,
+    submissions: Vec<Submission>,
+) -> AppResult<Vec<SubmissionWithReviewer>> {
+    let mut reviewers: Vec<UserId> = submissions
+        .iter()
+        .filter_map(Submission::reviewed_by)
+        .collect();
+    reviewers.sort_unstable();
+    reviewers.dedup();
+    let names = db::users::display_names(executor, &reviewers).await?;
+
+    Ok(submissions
+        .into_iter()
+        .map(|submission| SubmissionWithReviewer {
+            reviewer_name: submission
+                .reviewed_by()
+                .and_then(|reviewer| names.get(&reviewer).cloned()),
+            submission,
+        })
+        .collect())
 }

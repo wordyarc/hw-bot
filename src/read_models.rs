@@ -179,11 +179,18 @@ pub struct StudentWorkRow {
 }
 
 #[derive(Clone, Debug)]
+pub struct SubmissionWithReviewer {
+    pub submission: Submission,
+    pub reviewer_name: Option<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct TeacherAttempt {
     pub subject: Subject,
     pub assignment: Assignment,
     pub student_name: String,
     pub submission: Submission,
+    pub reviewer_name: Option<String>,
 }
 
 #[derive(Clone, Debug)]

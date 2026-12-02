@@ -8,6 +8,15 @@ use uuid::Uuid;
 
 use crate::harness::{TestApp, out_of, submission_id};
 
+async fn claim(app: &TestApp) -> db::notifications::ClaimedReviewNotification {
+    let now = Utc::now();
+
+    db::notifications::claim_next(&app.pool, now, Uuid::new_v4(), now + Duration::seconds(10))
+        .await
+        .expect("claim notification")
+        .expect("notification exists")
+}
+
 #[tokio::test]
 async fn expired_notification_lease_can_be_reclaimed() {
     let app = TestApp::start().await;
@@ -159,13 +168,8 @@ async fn a_claimed_notification_names_the_scale_and_deduction_in_force_at_review
         (&changed["max_score"], &changed["late_deducted_from"]),
         (&json!(20), &json!("work_score"))
     );
-    let now = Utc::now();
 
-    let notification =
-        db::notifications::claim_next(&app.pool, now, Uuid::new_v4(), now + Duration::seconds(10))
-            .await
-            .expect("claim notification")
-            .expect("notification exists");
+    let notification = claim(&app).await;
 
     let grade = notification
         .grade
@@ -188,16 +192,50 @@ async fn a_claimed_notification_names_the_kind_of_the_reviewed_submission() {
     app.review(makeup, app.teacher(), "accept", "Досдано")
         .await
         .ok();
-    let now = Utc::now();
 
-    let notification =
-        db::notifications::claim_next(&app.pool, now, Uuid::new_v4(), now + Duration::seconds(10))
-            .await
-            .expect("claim notification")
-            .expect("notification exists");
+    let notification = claim(&app).await;
 
     assert_eq!(notification.kind, SubmissionKind::Makeup);
     let grade = notification.grade.expect("a credited makeup has a grade");
     assert_eq!((grade.work_score(), grade.max_score()), (6, 10));
     assert_eq!(grade.late(), None);
+}
+
+#[tokio::test]
+async fn a_claimed_notification_names_the_colleague_who_reviewed_it() {
+    let app = TestApp::start().await;
+    let colleague = app.add_course_teacher("Colleague").await;
+    let submission = app.queued_submission(app.student(), "pull/1").await;
+    app.review(
+        submission,
+        colleague.telegram_user_id().as_i64(),
+        "accept",
+        "good",
+    )
+    .await
+    .ok();
+
+    let notification = claim(&app).await;
+
+    assert_eq!(notification.reviewer_name, "Colleague");
+}
+
+#[tokio::test]
+async fn a_reviewer_removed_from_the_course_is_still_named_in_the_notification() {
+    let app = TestApp::start().await;
+    let colleague = app.add_course_teacher("Colleague").await;
+    let submission = app.queued_submission(app.student(), "pull/1").await;
+    app.review(
+        submission,
+        colleague.telegram_user_id().as_i64(),
+        "reject",
+        "fix it",
+    )
+    .await
+    .ok();
+    app.remove_course_teacher(&colleague).await;
+
+    let notification = claim(&app).await;
+
+    assert_eq!(notification.reviewer_name, "Colleague");
 }

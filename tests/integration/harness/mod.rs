@@ -7,11 +7,13 @@ use axum::http::Request;
 use axum::http::request::Builder;
 use chrono::{DateTime, Duration, SubsecRound, Utc};
 use hw_bot::api::{self, ACTOR_HEADER, AppState};
-use hw_bot::app::{Actor, ApplicationContainer, ConfigureMakeup, FilePolicy, MakeupSettings};
+use hw_bot::app::{
+    Actor, ApplicationContainer, ConfigureMakeup, FilePolicy, MakeupSettings, WithdrawSubmission,
+};
 use hw_bot::db;
 use hw_bot::domain::{
     Assignment, CourseMakeup, DeductedFrom, EducationLevel, Grading, MakeupTerms, ReviewScore,
-    StudentGroup, StudentGroupId, Subject, TeachingCourse, TeachingCourseId, User,
+    StudentGroup, StudentGroupId, Subject, SubmissionId, TeachingCourse, TeachingCourseId, User,
 };
 use hw_bot::health::HealthState;
 use hw_bot::invites::CourseInviteCodec;
@@ -336,6 +338,18 @@ impl TestApp {
             body,
         )
         .await
+    }
+
+    pub async fn withdraw(&self, submission: Uuid) {
+        self.application
+            .submissions
+            .withdraw(WithdrawSubmission {
+                submission_id: SubmissionId::from_uuid(submission),
+                actor: self.student_actor(),
+                withdrawn_at: Utc::now(),
+            })
+            .await
+            .expect("the student withdraws");
     }
 
     pub async fn change_grading(

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use chrono::{Duration as TimeDelta, Utc};
@@ -216,6 +217,42 @@ async fn reading_the_student_work_does_not_query_per_submission_or_state() {
             .any(|row| row.counted && row.kind == SubmissionKind::Makeup)
     );
     assert_same_count(&single, &fifteen);
+}
+
+#[tokio::test]
+async fn reading_the_student_history_does_not_query_per_reviewed_submission() {
+    let app = TestApp::start().await;
+    submit(&app, &app.fixture.assignment).await;
+    let reviewed = add_reviewed_history(&app).await;
+    let (log, _capture) = QueryLog::capture();
+    let read = |assignment: &Assignment| {
+        app.application.assignments.submission_history(
+            app.student_actor(),
+            assignment.id(),
+            PageRequest::new(0),
+        )
+    };
+
+    let (pending, single) = log.during(read(&app.fixture.assignment)).await;
+    let (history, ten) = log.during(read(&reviewed)).await;
+
+    let pending = pending.unwrap().submissions.items;
+    assert_eq!(pending.len(), 1);
+    assert!(pending[0].submission.is_pending_review());
+    let history = history.unwrap().submissions.items;
+    assert_eq!(history.len(), 10);
+    let reviewers: BTreeSet<_> = history
+        .iter()
+        .map(|item| item.reviewer_name.as_deref())
+        .collect();
+    assert_eq!(
+        reviewers,
+        BTreeSet::from([
+            Some("Colleague"),
+            Some(app.fixture.teacher.display_name().as_str())
+        ])
+    );
+    assert_same_count(&single, &ten);
 }
 
 #[tokio::test]
