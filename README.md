@@ -22,7 +22,7 @@ Rust · axum · teloxide · PostgreSQL · sqlx
 Start PostgreSQL:
 
 ```bash
-docker compose -f tools/deploy/compose.local.yml up -d
+docker compose up -d
 ```
 
 Create `config/local.toml`:

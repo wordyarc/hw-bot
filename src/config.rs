@@ -419,7 +419,7 @@ mod tests {
                 statement_timeout_ms = 5000
                 run_migrations = true
                 run_bootstrap = false
-                bootstrap_file = "tools/deploy/bootstrap.production.json"
+                bootstrap_file = "config/bootstrap.json"
 
                 [logging]
                 level = "hw_bot=info,tower_http=info,sqlx=warn"
@@ -486,7 +486,7 @@ mod tests {
         assert!(!config.database.run_bootstrap);
         assert_eq!(
             config.database.bootstrap_file,
-            PathBuf::from("tools/deploy/bootstrap.production.json")
+            PathBuf::from("config/bootstrap.json")
         );
         assert_eq!(
             config.logging.level,
