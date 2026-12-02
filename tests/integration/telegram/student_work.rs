@@ -1,8 +1,8 @@
 use chrono::{Duration, Utc};
-use hw_bot::app::{ErrorCode, WithdrawSubmission};
+use hw_bot::app::ErrorCode;
 use hw_bot::bot::{app_error_message, callbacks, texts};
 use hw_bot::db;
-use hw_bot::domain::{Assignment, SubmissionId};
+use hw_bot::domain::Assignment;
 use hw_bot::test_support::{assignment as assignment_of, submission as submission_of};
 use uuid::Uuid;
 
@@ -70,18 +70,6 @@ async fn submit(app: &TestApp, assignment: &Assignment, content: &str) -> Uuid {
             .await
             .created(),
     )
-}
-
-async fn withdraw(app: &TestApp, submission: Uuid) {
-    app.application
-        .submissions
-        .withdraw(WithdrawSubmission {
-            submission_id: SubmissionId::from_uuid(submission),
-            actor: app.student_actor(),
-            withdrawn_at: Utc::now(),
-        })
-        .await
-        .expect("the student withdraws");
 }
 
 async fn reject(app: &TestApp, submission: Uuid, comment: &str) {
@@ -171,7 +159,7 @@ async fn an_attempt_withdrawn_after_the_card_was_shown_is_refused() {
         .button(app.teacher(), &attempt_callback(pending))
         .await;
 
-    withdraw(&app, pending).await;
+    app.withdraw(pending).await;
     telegram.click(app.teacher(), &attempt);
     telegram.flush(app.teacher()).await;
     stop_bot(cancellation, &mut task).await;
@@ -308,7 +296,7 @@ async fn withdrawn_rejected_and_pending(app: &TestApp) -> Assignment {
         .build();
     insert_assignment(&app.pool, &assignment).await;
     let withdrawn = submit(app, &assignment, "pull/withdrawn-secret").await;
-    withdraw(app, withdrawn).await;
+    app.withdraw(withdrawn).await;
     let rejected = submit(app, &assignment, "pull/rejected").await;
     reject(app, rejected, "Переделать").await;
     submit(app, &assignment, "pull/pending").await;
@@ -533,7 +521,7 @@ fn review_buttons(telegram: &TelegramScenario, app: &TestApp, submission: Uuid) 
 async fn a_third_submission_after_a_withdrawal_counts_every_submission_on_the_button() {
     let app = TestApp::start().await;
     let withdrawn = app.queued_submission(app.student(), "pull/first").await;
-    withdraw(&app, withdrawn).await;
+    app.withdraw(withdrawn).await;
     let rejected = app.queued_submission(app.student(), "pull/second").await;
     reject(&app, rejected, "Переделать").await;
     let pending = app.queued_submission(app.student(), "pull/third").await;

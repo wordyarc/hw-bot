@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
@@ -559,10 +559,7 @@ impl AssignmentService {
         let SubmissionWithReviewer {
             submission,
             reviewer_name,
-        } = with_reviewers(&mut *connection, vec![submission])
-            .await?
-            .pop()
-            .required("submission")?;
+        } = with_reviewer(&mut *connection, submission).await?;
         let student = db::users::find_by_id(&mut *connection, submission.student_id())
             .await?
             .required("student")?;
@@ -768,11 +765,27 @@ async fn with_reviewers(
 
     Ok(submissions
         .into_iter()
-        .map(|submission| SubmissionWithReviewer {
-            reviewer_name: submission
-                .reviewed_by()
-                .and_then(|reviewer| names.get(&reviewer).cloned()),
-            submission,
-        })
+        .map(|submission| attach_reviewer(submission, &names))
         .collect())
+}
+
+async fn with_reviewer(
+    executor: impl PgExecutor<'_>,
+    submission: Submission,
+) -> AppResult<SubmissionWithReviewer> {
+    let names = db::users::display_names(executor, submission.reviewed_by().as_slice()).await?;
+
+    Ok(attach_reviewer(submission, &names))
+}
+
+fn attach_reviewer(
+    submission: Submission,
+    names: &HashMap<UserId, String>,
+) -> SubmissionWithReviewer {
+    SubmissionWithReviewer {
+        reviewer_name: submission
+            .reviewed_by()
+            .and_then(|reviewer| names.get(&reviewer).cloned()),
+        submission,
+    }
 }

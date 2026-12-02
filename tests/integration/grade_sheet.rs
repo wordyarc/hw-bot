@@ -1,12 +1,11 @@
 use chrono::{Duration, Utc};
 use hw_bot::app::{
     Actor, ChangeTerms, ErrorCode, GradeSheet, GradeSheetCell, GradeSheetGroup, GradeSheetStudent,
-    LateMark, ScoreCell, WithdrawSubmission,
+    LateMark, ScoreCell,
 };
 use hw_bot::db;
 use hw_bot::domain::{
-    Assignment, DeductedFrom, MakeupRequest, MakeupTerms, SubmissionId, SubmissionKind,
-    TeachingCourseId, User,
+    Assignment, DeductedFrom, MakeupRequest, MakeupTerms, SubmissionKind, TeachingCourseId, User,
 };
 use hw_bot::pagination::{PageRequest, ROSTER_PAGE_SIZE};
 use hw_bot::test_support::{
@@ -107,18 +106,6 @@ async fn rejected(app: &TestApp, submission: Uuid) {
     app.review(submission, app.teacher(), "reject", "Переделать")
         .await
         .ok();
-}
-
-async fn withdrawn(app: &TestApp, submission: Uuid) {
-    app.application
-        .submissions
-        .withdraw(WithdrawSubmission {
-            submission_id: SubmissionId::from_uuid(submission),
-            actor: app.student_actor(),
-            withdrawn_at: Utc::now(),
-        })
-        .await
-        .expect("the student withdraws");
 }
 
 async fn closed_with_accepted_work(app: &TestApp, score: u16) -> Assignment {
@@ -356,7 +343,7 @@ async fn a_rejected_work_followed_by_a_withdrawn_one_stays_rejected() {
     let first = app.queued_submission(app.student(), "pull/1").await;
     rejected(&app, first).await;
     let second = app.queued_submission(app.student(), "pull/2").await;
-    withdrawn(&app, second).await;
+    app.withdraw(second).await;
 
     let sheet = sheet(&app).await;
 
@@ -370,7 +357,7 @@ async fn a_rejected_work_followed_by_a_withdrawn_one_stays_rejected() {
 async fn a_work_that_was_only_withdrawn_leaves_the_cell_empty() {
     let app = TestApp::start().await;
     let submission = app.queued_submission(app.student(), "pull/1").await;
-    withdrawn(&app, submission).await;
+    app.withdraw(submission).await;
 
     let sheet = sheet(&app).await;
 
@@ -507,7 +494,7 @@ async fn add_every_state(app: &TestApp) {
     rejected(app, refused).await;
     let taken_back = app.add_scored_assignment(3).await;
     let taken_back = submit(app, &taken_back).await;
-    withdrawn(app, taken_back).await;
+    app.withdraw(taken_back).await;
     app.add_scored_assignment(4).await;
 }
 
