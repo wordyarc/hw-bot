@@ -48,7 +48,8 @@ pub use crate::read_models::{
     AssignmentGrade, AssignmentStudentSummary, CourseRoster, CourseStudent, GradeSheet,
     GradeSheetCell, GradeSheetColumn, GradeSheetGroup, GradeSheetStudent, GradebookScore, LateMark,
     OfferedCourse, PendingSubmission, QueuePlace, RosterGroup, RosterStudent, ScoreCell,
-    StoredSubject, StudentEnrollment, StudentListItem, SubjectQueue, TeachingCourseDetails,
+    StoredSubject, StudentAssignmentState, StudentAssignments, StudentEnrollment, StudentListItem,
+    StudentWork, StudentWorkRow, SubjectQueue, TeacherAttempt, TeachingCourseDetails,
     UndecidedAssignment, UserStatistics, VersionedAssignment,
 };
 

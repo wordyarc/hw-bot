@@ -11,4 +11,5 @@ mod navigation;
 mod registration;
 mod review;
 mod student;
+mod student_work;
 mod withdrawal;

@@ -11,7 +11,10 @@ use serde_json::json;
 use wiremock::Mock;
 use wiremock::matchers::{body_json, body_partial_json, method, path};
 
-use super::flows::{manage_assignment, open_course, open_creation, open_scored_creation};
+use super::flows::{
+    manage_assignment, open_course, open_creation, open_grant_from_work, open_scored_creation,
+    open_student_works, pair,
+};
 use crate::harness::telegram::*;
 use crate::harness::telegram_scenario::{
     TelegramScenario, callbacks_of, text_over_the_limit_once_its_link_is_revealed,
@@ -1579,10 +1582,7 @@ async fn teacher_grants_a_typed_number_of_extra_attempts() {
     let student = app.fixture.student.id().as_uuid();
     let telegram = TelegramScenario::new().await;
     let (cancellation, mut task) = start_bot(&app, &telegram.server);
-    open_attempts(&app, &telegram, app.assignment()).await;
-    telegram
-        .click_button(app.teacher(), &cb(callbacks::STUDENT_PREFIX, student))
-        .await;
+    open_grant(&app, &telegram, app.assignment()).await;
 
     telegram.message(app.teacher(), "2");
     telegram.flush(app.teacher()).await;
@@ -1779,7 +1779,14 @@ async fn a_stream_assignment_names_its_groups_on_the_card_and_in_the_attempts_li
             .any(|text| text.starts_with("Two groups") && text.contains(&groups)),
         "{sent:#?}"
     );
-    assert!(labelled.data().ends_with(&other.id().as_uuid().to_string()));
+    assert_eq!(
+        labelled.data(),
+        pair(
+            callbacks::STUDENT_WORK_PREFIX,
+            assignment.id().as_uuid(),
+            other.id().as_uuid()
+        )
+    );
     assert!(
         sent.iter().all(|text| !text.contains("Skipped")),
         "students of a group the assignment is not issued to are not listed: {sent:#?}"
@@ -1787,13 +1794,17 @@ async fn a_stream_assignment_names_its_groups_on_the_card_and_in_the_attempts_li
 }
 
 async fn open_attempts(app: &TestApp, telegram: &TelegramScenario, assignment: uuid::Uuid) {
-    manage_assignment(app, telegram, assignment).await;
-    telegram
-        .click_button(
-            app.teacher(),
-            &cb(callbacks::ASSIGNMENT_STUDENTS_PREFIX, assignment),
-        )
-        .await;
+    open_student_works(app, telegram, assignment).await;
+}
+
+async fn open_grant(app: &TestApp, telegram: &TelegramScenario, assignment: uuid::Uuid) {
+    open_grant_from_work(
+        app,
+        telegram,
+        assignment,
+        app.fixture.student.id().as_uuid(),
+    )
+    .await;
 }
 
 fn has_live_buttons(telegram: &TelegramScenario, user: i64, message_id: i32) -> bool {
@@ -1859,16 +1870,7 @@ async fn granted_attempts_leave_no_live_amount_buttons() {
     let app = TestApp::start().await;
     let telegram = TelegramScenario::new().await;
     let (cancellation, mut task) = start_bot(&app, &telegram.server);
-    open_attempts(&app, &telegram, app.assignment()).await;
-    telegram
-        .click_button(
-            app.teacher(),
-            &cb(
-                callbacks::STUDENT_PREFIX,
-                app.fixture.student.id().as_uuid(),
-            ),
-        )
-        .await;
+    open_grant(&app, &telegram, app.assignment()).await;
 
     let amount = telegram
         .click_button(
@@ -1890,16 +1892,7 @@ async fn typed_attempts_leave_no_live_amount_buttons() {
     let app = TestApp::start().await;
     let telegram = TelegramScenario::new().await;
     let (cancellation, mut task) = start_bot(&app, &telegram.server);
-    open_attempts(&app, &telegram, app.assignment()).await;
-    telegram
-        .click_button(
-            app.teacher(),
-            &cb(
-                callbacks::STUDENT_PREFIX,
-                app.fixture.student.id().as_uuid(),
-            ),
-        )
-        .await;
+    open_grant(&app, &telegram, app.assignment()).await;
     let amount = telegram
         .button(
             app.teacher(),

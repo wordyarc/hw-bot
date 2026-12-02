@@ -12,11 +12,14 @@ use crate::db;
 use crate::domain::{
     Assignment, AssignmentId, AssignmentStatus, DomainError, DomainResult, Grading, LatePolicy,
     MakeupOffer, MakeupPool, MakeupTerms, NewAssignment, StudentAssignmentProgress, StudentGroupId,
-    Subject, Submission, SubmissionHistory, SubmissionKind, SubmissionStart, TeachingCourse,
-    TeachingCourseId, User, UserId,
+    Subject, Submission, SubmissionHistory, SubmissionId, SubmissionKind, SubmissionStart,
+    SubmissionStatus, TeachingCourse, TeachingCourseId, User, UserId, counted,
 };
 use crate::pagination::{Page, PageRequest};
-use crate::read_models::{AssignmentStudentSummary, TeachingCourseDetails, VersionedAssignment};
+use crate::read_models::{
+    AssignmentStudentSummary, StudentWork, StudentWorkRow, TeacherAttempt, TeachingCourseDetails,
+    VersionedAssignment,
+};
 
 #[derive(Clone, Debug)]
 pub struct CreateAssignment {
@@ -414,6 +417,148 @@ impl AssignmentService {
             subject_name: subject.name().as_str().to_owned(),
             assignment_title: assignment.title().as_str().to_owned(),
             submissions,
+        })
+    }
+
+    pub async fn student_work(
+        &self,
+        actor: Actor,
+        assignment_id: AssignmentId,
+        student_id: UserId,
+        page: PageRequest,
+        now: DateTime<Utc>,
+    ) -> AppResult<StudentWork> {
+        let mut connection = self.pool.acquire().await?;
+        let ManagedAssignment {
+            course,
+            stored: VersionedAssignment { assignment, .. },
+            ..
+        } = load_managed_assignment_on(&mut connection, actor, assignment_id, "read student work")
+            .await?;
+        let student = db::users::find_by_id(&mut *connection, student_id)
+            .await?
+            .required("student")?;
+        let participation =
+            db::enrollments::participation(&mut *connection, course.id(), student.id()).await?;
+        let history =
+            db::submissions::load_histories(&mut *connection, &[assignment.id()], student.id())
+                .await?
+                .remove(&assignment.id())
+                .unwrap_or_default();
+        StudentAssignmentProgress::new(
+            &assignment,
+            &student,
+            participation,
+            history.extra_attempts(),
+        )?;
+
+        let submissions = db::submissions::list_for_student(
+            &mut *connection,
+            assignment.id(),
+            student.id(),
+            page,
+        )
+        .await?;
+        let (accepted, pending): (Vec<_>, Vec<_>) =
+            db::submissions::accepted_or_pending_for_student(
+                &mut *connection,
+                assignment.id(),
+                student.id(),
+            )
+            .await?
+            .into_iter()
+            .partition(|submission| submission.status() == SubmissionStatus::Accepted);
+        let counted = match accepted.as_slice() {
+            [_, _] => counted(&accepted),
+            _ => None,
+        };
+        let mut reviewers: Vec<UserId> = submissions
+            .iter()
+            .filter_map(Submission::reviewed_by)
+            .collect();
+        reviewers.sort_unstable();
+        reviewers.dedup();
+        let reviewer_names = db::users::display_names(&mut *connection, &reviewers).await?;
+        let subject = db::academic::find_subject(&mut *connection, assignment.subject_id())
+            .await?
+            .required("subject")?
+            .subject;
+        let group = db::academic::find_student_group_by_id(
+            &mut *connection,
+            student.student_group_id().required("student group")?,
+        )
+        .await?
+        .required("student group")?;
+        let makeup_pool =
+            super::courses::active_makeup_pool(&mut *connection, course.id(), student.id(), now)
+                .await?;
+
+        let rows = submissions
+            .into_iter()
+            .map(|submission| StudentWorkRow {
+                submission_id: submission.id(),
+                attempt_number: submission.attempt_number(),
+                kind: submission.kind(),
+                status: submission.status(),
+                submitted_at: submission.submitted_at(),
+                withdrawn_at: submission.withdrawn_at(),
+                grade: submission.grade(),
+                reviewer_name: submission
+                    .reviewed_by()
+                    .and_then(|reviewer| reviewer_names.get(&reviewer).cloned()),
+                review_comment: submission
+                    .review_comment()
+                    .map(|comment| comment.as_str().to_owned()),
+                counted: counted == Some(submission.id()),
+            })
+            .collect();
+
+        Ok(StudentWork {
+            assignment,
+            subject,
+            student,
+            group_code: group.code().as_str().to_owned(),
+            history,
+            makeup_pool,
+            pending: pending.first().map(Submission::id),
+            submissions: Page::from_rows(rows, page),
+        })
+    }
+
+    pub async fn submission_for_teacher(
+        &self,
+        actor: Actor,
+        submission_id: SubmissionId,
+    ) -> AppResult<TeacherAttempt> {
+        let mut connection = self.pool.acquire().await?;
+        let submission = db::submissions::find_by_id(&mut *connection, submission_id)
+            .await?
+            .required("submission")?;
+        let assignment = load_managed_assignment_on(
+            &mut connection,
+            actor,
+            submission.assignment_id(),
+            "read submission",
+        )
+        .await?
+        .stored
+        .assignment;
+        if submission.status() == SubmissionStatus::Withdrawn {
+            return Err(DomainError::SubmissionAlreadyWithdrawn.into());
+        }
+        let student = db::users::find_by_id(&mut *connection, submission.student_id())
+            .await?
+            .required("student")?;
+        let subject = db::academic::find_subject(&mut *connection, assignment.subject_id())
+            .await?
+            .required("subject")?
+            .subject;
+
+        Ok(TeacherAttempt {
+            subject,
+            assignment,
+            student_name: student.display_name().as_str().to_owned(),
+            submission,
         })
     }
 

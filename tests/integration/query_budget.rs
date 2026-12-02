@@ -1,11 +1,12 @@
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{Duration as TimeDelta, Utc};
+use hw_bot::domain::{Assignment, SubmissionKind, SubmissionStatus};
 use hw_bot::pagination::PageRequest;
 use hw_bot::telegram::{DeliveryOutcome, NotificationWorker, NotificationWorkerSettings, new_bot};
 
 use crate::harness::query_log::QueryLog;
-use crate::harness::{TestApp, insert_assignment, wall_clock_assignment};
+use crate::harness::{TestApp, insert_assignment, out_of, submission_id, wall_clock_assignment};
 
 async fn add_submitted_assignments(app: &TestApp, count: usize) {
     for _ in 0..count {
@@ -126,6 +127,95 @@ async fn reading_the_grade_sheet_does_not_query_per_student_or_assignment() {
     assert_eq!(sheet.groups[0].students.len(), 4);
     assert_eq!(sheet.groups[0].columns.len(), 7);
     assert_same_count(&small, &large);
+}
+
+async fn submit(app: &TestApp, assignment: &Assignment) -> uuid::Uuid {
+    submission_id(
+        &app.submit(assignment.id().as_uuid(), app.student(), "pull/1")
+            .await
+            .created(),
+    )
+}
+
+async fn add_reviewed_history(app: &TestApp) -> Assignment {
+    let colleague = app.add_course_teacher("Colleague").await;
+    let work = wall_clock_assignment(&app.fixture.course, &app.fixture.teacher)
+        .max_attempts(14)
+        .scored(10)
+        .makeup_credit(6)
+        .published()
+        .build();
+    insert_assignment(&app.pool, &work).await;
+    for reviewer in [&app.fixture.teacher, &colleague]
+        .into_iter()
+        .cycle()
+        .take(13)
+    {
+        let rejected = submit(app, &work).await;
+        app.review(
+            rejected,
+            reviewer.telegram_user_id().as_i64(),
+            "reject",
+            "Переделать",
+        )
+        .await
+        .ok();
+    }
+    let accepted = submit(app, &work).await;
+    app.review_with_score(accepted, app.teacher(), "accept", out_of(4, 10), "Ок")
+        .await
+        .ok();
+    app.change_deadline(
+        work.id().as_uuid(),
+        app.teacher(),
+        Utc::now() - TimeDelta::minutes(1),
+    )
+    .await
+    .ok();
+    app.enable_makeup(1).await;
+    let makeup = submit(app, &work).await;
+    app.review(makeup, app.teacher(), "accept", "Зачтено")
+        .await
+        .ok();
+
+    work
+}
+
+#[tokio::test]
+async fn reading_the_student_work_does_not_query_per_submission_or_state() {
+    let app = TestApp::start().await;
+    submit(&app, &app.fixture.assignment).await;
+    let reviewed = add_reviewed_history(&app).await;
+    let (log, _capture) = QueryLog::capture();
+    let read = |assignment: &Assignment| {
+        app.application.assignments.student_work(
+            app.teacher_actor(),
+            assignment.id(),
+            app.fixture.student.id(),
+            PageRequest::new(0),
+            Utc::now(),
+        )
+    };
+
+    let (pending, single) = log.during(read(&app.fixture.assignment)).await;
+    let (history, fifteen) = log.during(read(&reviewed)).await;
+
+    let pending = pending.unwrap();
+    assert_eq!(pending.history.submission_count(), 1);
+    assert_eq!(
+        pending.submissions.items[0].status,
+        SubmissionStatus::PendingReview
+    );
+    let history = history.unwrap();
+    assert_eq!(history.history.submission_count(), 15);
+    assert!(
+        history
+            .submissions
+            .items
+            .iter()
+            .any(|row| row.counted && row.kind == SubmissionKind::Makeup)
+    );
+    assert_same_count(&single, &fifteen);
 }
 
 #[tokio::test]

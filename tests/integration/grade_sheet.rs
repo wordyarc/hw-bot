@@ -4,10 +4,13 @@ use hw_bot::app::{
     LateMark, ScoreCell, WithdrawSubmission,
 };
 use hw_bot::db;
-use hw_bot::domain::{Assignment, DeductedFrom, MakeupTerms, SubmissionId, TeachingCourseId, User};
+use hw_bot::domain::{
+    Assignment, DeductedFrom, MakeupRequest, MakeupTerms, SubmissionId, SubmissionKind,
+    TeachingCourseId, User,
+};
 use hw_bot::pagination::{PageRequest, ROSTER_PAGE_SIZE};
 use hw_bot::test_support::{
-    GROUP_CODE, assignment as assignment_of, student_group, submission as submission_of,
+    GROUP_CODE, assignment as assignment_of, history, student_group, submission as submission_of,
 };
 use uuid::Uuid;
 
@@ -633,4 +636,143 @@ async fn a_closed_course_keeps_its_assignments_and_grades_on_the_sheet() {
             ..
         })
     ));
+}
+
+async fn counted_kind(app: &TestApp, work: &Assignment) -> Option<SubmissionKind> {
+    app.application
+        .assignments
+        .student_work(
+            app.teacher_actor(),
+            work.id(),
+            app.fixture.student.id(),
+            PageRequest::new(0),
+            Utc::now(),
+        )
+        .await
+        .expect("read the student work")
+        .submissions
+        .items
+        .iter()
+        .find(|row| row.counted)
+        .map(|row| row.kind)
+}
+
+fn makeup_mark(sheet: &GradeSheet, user: &User, work: &Assignment) -> bool {
+    match cell(sheet, user, work) {
+        GradeSheetCell::Score(score) => score.makeup,
+        GradeSheetCell::Passed { makeup } => makeup,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn closed_late_work(app: &TestApp, score: u16, credit: u16) -> Assignment {
+    let now = Utc::now();
+    let work = assignment_of(&app.fixture.course, &app.fixture.teacher)
+        .title("Late to total")
+        .created_at(now - Duration::days(60))
+        .deadline_at(now - Duration::days(40))
+        .scored(10)
+        .late_policy(7, 3, 2, DeductedFrom::CourseTotal)
+        .makeup_credit(credit)
+        .published()
+        .build();
+    insert_assignment(&app.pool, &work).await;
+    let regular = submission_of(&work, &app.fixture.student)
+        .submitted_at(work.deadline_at() + Duration::hours(1))
+        .build();
+    db::submissions::insert(&app.pool, &regular).await.unwrap();
+    app.review_with_score(
+        regular.id().as_uuid(),
+        app.teacher(),
+        "accept",
+        out_of(score, 10),
+        "Принято",
+    )
+    .await
+    .ok();
+
+    work
+}
+
+async fn closed_pass_fail_work(app: &TestApp) -> Assignment {
+    let now = Utc::now();
+    let work = assignment_of(&app.fixture.course, &app.fixture.teacher)
+        .title("Pass")
+        .created_at(now - Duration::days(60))
+        .deadline_at(now - Duration::days(40))
+        .makeup(MakeupTerms::PassFail)
+        .published()
+        .build();
+    insert_assignment(&app.pool, &work).await;
+    let regular = submission_of(&work, &app.fixture.student)
+        .submitted_at(now - Duration::days(41))
+        .build();
+    db::submissions::insert(&app.pool, &regular).await.unwrap();
+    accepted(app, regular.id().as_uuid()).await;
+
+    work
+}
+
+async fn accepted_pass_fail_makeup(app: &TestApp, work: &Assignment, makeup: MakeupRequest) {
+    let submission = submission_of(work, &app.fixture.student)
+        .history(history().used(1).build())
+        .submitted_at(Utc::now())
+        .makeup(makeup)
+        .build();
+    db::submissions::insert(&app.pool, &submission)
+        .await
+        .unwrap();
+    accepted(app, submission.id().as_uuid()).await;
+}
+
+#[tokio::test]
+async fn the_marked_submission_of_the_student_work_gives_the_cell_on_every_pair_of_acceptances() {
+    let app = TestApp::start().await;
+    let improved = closed_with_accepted_work(&app, 4).await;
+    let credited_lower = closed_with_accepted_work(&app, 5).await;
+    let equal = closed_with_accepted_work(&app, 5).await;
+    let late_to_total = closed_late_work(&app, 7, 8).await;
+    let pass_fail = closed_pass_fail_work(&app).await;
+    let window = app.enable_makeup(5).await;
+    let improving = submit(&app, &improved).await;
+    accepted(&app, improving).await;
+    for (work, credit) in [(&credited_lower, 4), (&equal, 5), (&late_to_total, 5)] {
+        let makeup = submit(&app, work).await;
+        lower_makeup_credit(&app, work, credit).await;
+        accepted(&app, makeup).await;
+    }
+    accepted_pass_fail_makeup(
+        &app,
+        &pass_fail,
+        MakeupRequest {
+            course: Some(window),
+            consent: true,
+            balance: window.balance(0, 4),
+        },
+    )
+    .await;
+
+    let sheet = sheet(&app).await;
+
+    for (work, expected) in [
+        (&improved, SubmissionKind::Makeup),
+        (&credited_lower, SubmissionKind::Regular),
+        (&equal, SubmissionKind::Regular),
+        (&late_to_total, SubmissionKind::Makeup),
+        (&pass_fail, SubmissionKind::Regular),
+    ] {
+        let makeup = makeup_mark(&sheet, &app.fixture.student, work);
+        let counted = counted_kind(&app, work).await;
+        assert_eq!(counted, Some(expected), "{}", work.title().as_str());
+        assert_eq!(
+            counted == Some(SubmissionKind::Makeup),
+            makeup,
+            "{}",
+            work.title().as_str()
+        );
+    }
+    assert_eq!(
+        cell(&sheet, &app.fixture.student, &pass_fail),
+        GradeSheetCell::Passed { makeup: false }
+    );
 }

@@ -1,10 +1,11 @@
 use chrono::{DateTime, Utc};
 
 use crate::domain::{
-    Assignment, AssignmentId, Grading, StoredFileMetadata, StudentGroup, Subject, SubjectId,
-    SubmissionHistory, SubmissionId, SubmissionKind, TeachingCourse, TeachingCourseId, User,
-    UserId,
+    Assignment, AssignmentId, Grade, Grading, MakeupPool, StoredFileMetadata, StudentGroup,
+    Subject, SubjectId, Submission, SubmissionHistory, SubmissionId, SubmissionKind,
+    SubmissionStatus, TeachingCourse, TeachingCourseId, User, UserId,
 };
+use crate::pagination::Page;
 
 mod grade_sheet;
 
@@ -149,4 +150,50 @@ pub struct UndecidedAssignment {
     pub assignment_id: AssignmentId,
     pub title: String,
     pub grading: Grading,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudentWork {
+    pub assignment: Assignment,
+    pub subject: Subject,
+    pub student: User,
+    pub group_code: String,
+    pub history: SubmissionHistory,
+    pub makeup_pool: Option<MakeupPool>,
+    pub pending: Option<SubmissionId>,
+    pub submissions: Page<StudentWorkRow>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudentWorkRow {
+    pub submission_id: SubmissionId,
+    pub attempt_number: u16,
+    pub kind: SubmissionKind,
+    pub status: SubmissionStatus,
+    pub submitted_at: DateTime<Utc>,
+    pub withdrawn_at: Option<DateTime<Utc>>,
+    pub grade: Option<Grade>,
+    pub reviewer_name: Option<String>,
+    pub review_comment: Option<String>,
+    pub counted: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct TeacherAttempt {
+    pub subject: Subject,
+    pub assignment: Assignment,
+    pub student_name: String,
+    pub submission: Submission,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudentAssignments {
+    pub student: User,
+    pub assignments: Page<StudentAssignmentState>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudentAssignmentState {
+    pub assignment: Assignment,
+    pub history: SubmissionHistory,
 }

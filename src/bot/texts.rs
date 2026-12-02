@@ -395,6 +395,7 @@ pub fn teacher_help() -> String {
         Досдача включается на экране предмета кнопкой «🩹 Досдача»: укажите последний день досдачи и сколько досдач положено каждому студенту на весь предмет. Бот спросит, на сколько баллов засчитывать досдачу заданий каждой шкалы. Досдачи не попадают в общую очередь: их открывает кнопка досдач на экране «{BUTTON_REVIEW}». Досдачу можно только засчитать на этот балл или отклонить. Отклонённая досдача попытку не возвращает: добавить попытку студенту можно сразу после отклонения или в «{BUTTON_GRADEBOOK}».\n\n\
         Список студентов предмета открывает «{BUTTON_COURSES} → Предмет → {BUTTON_ROSTER}»: группы с числом студентов, а у каждого студента — сколько выданных его группе заданий принято. Ноль у группы значит, что из неё ещё никто не зарегистрировался по ссылке «{BUTTON_COURSE_INVITE}».\n\n\
         Файл Excel со всеми студентами и заданиями присылает «{BUTTON_COURSES} → Предмет → {BUTTON_GRADE_SHEET}»: каждая группа на своём листе. Это снимок на момент выгрузки, поэтому после новых проверок выгрузите ведомость заново.\n\n\
+        Все сдачи студента по заданию собраны в карточке работы. Её открывает «{BUTTON_STUDENT_WORKS}» в задании или «{BUTTON_STUDENT_ASSIGNMENTS}» в карточке студента в «{BUTTON_GRADEBOOK}». У каждой сдачи видны статус, оценка, проверивший и начало комментария, полный текст присылает кнопка с номером сдачи. Дополнительные попытки выдаются с карточки работы кнопкой «{BUTTON_GRANT_ATTEMPTS}».\n\n\
         Кнопка «{BUTTON_STUDENT_CONTACT}» есть под работой и в «{BUTTON_COURSES} → Предмет → {BUTTON_GRADEBOOK} → Студент». Она сохраняет текущий шаг. Нажмите «{BUTTON_OPEN_TELEGRAM}», чтобы написать со своего личного аккаунта; доступность перехода зависит от Telegram. Если адрес изменился, нажмите «{BUTTON_REFRESH_CONTACT}».\n\n\
         Чтобы изменить условия, воспользуйтесь кнопкой «{BUTTON_EDIT_DATES}» в задании. Перенос срока также сдвигает конец приёма, поэтому перед сохранением сверьте новую дату. Команда /cancel во время настройки возвращает к предыдущему шагу. На первом шаге она завершает настройку."
     )
@@ -810,6 +811,77 @@ pub const BUTTON_PUBLISH_AGAIN: &str = "🚀 Опубликовать снова
 pub const BUTTON_ARCHIVE_ASSIGNMENT: &str = "📦 Архивировать";
 pub const BUTTON_FILES: &str = "📎 Вложения";
 pub const BUTTON_GRANT_ATTEMPTS: &str = "🎁 Выдать попытки";
+pub const BUTTON_STUDENT_WORKS: &str = "👥 Работы студентов";
+pub const BUTTON_STUDENT_ASSIGNMENTS: &str = "🕘 Сдачи по заданиям";
+pub const BUTTON_REVIEW_FROM_HISTORY: &str = "▶️ Проверить";
+pub const BUTTON_FIRST_PAGE: &str = "⏮ К первой странице";
+pub const BUTTON_BACK_TO_GRADES: &str = "⬅️ К оценкам студента";
+pub const STUDENT_WORK_EMPTY: &str = "Сдач по заданию пока нет.";
+pub const STUDENT_WORK_PAGE_EMPTY: &str = "На этой странице сдач нет.";
+pub const COUNTED_MARK: &str = "⭐ в ведомости";
+pub const STUDENT_ASSIGNMENTS_EMPTY: &str = "Группе студента пока не выдано ни одного задания.";
+
+pub fn all_submissions_button(count: u16) -> String {
+    format!("🕘 Все сдачи ({count})")
+}
+
+pub fn attempt_button(number: u16) -> String {
+    format!("№{number}")
+}
+
+pub fn student_work_header(
+    subject: &str,
+    title: &str,
+    student: &str,
+    group: &str,
+    used: u16,
+    allowed: u16,
+) -> String {
+    format!(
+        "📘 {subject} · {title}\n👤 {student} · 👥 {group}\n🔁 Попытки: использовано {used} из {allowed}"
+    )
+}
+
+pub fn student_work_row(number: u16, status: &str, sent_at: &str) -> String {
+    format!("№{number} · {status} · {sent_at}")
+}
+
+pub fn withdrawn_row(number: u16, withdrawn_at: &str) -> String {
+    format!("№{number} · {}", withdrawn_status(withdrawn_at))
+}
+
+pub fn review_line(reviewer: Option<&str>, comment: Option<&str>) -> Option<String> {
+    match (reviewer, comment) {
+        (Some(reviewer), Some(comment)) => Some(format!("🧑‍🏫 {reviewer} · 💬 {comment}")),
+        (Some(reviewer), None) => Some(format!("🧑‍🏫 {reviewer}")),
+        (None, Some(comment)) => Some(format!("💬 {comment}")),
+        (None, None) => None,
+    }
+}
+
+pub fn teacher_attempt_header(subject: &str, title: &str, student: &str) -> String {
+    format!("📘 {subject} · {title}\n👤 {student}")
+}
+
+pub fn student_assignments_header(student: &str) -> String {
+    format!("{BUTTON_STUDENT_ASSIGNMENTS}\n👤 {student}")
+}
+
+pub fn student_assignment_entry(
+    status: AssignmentStatus,
+    title: &str,
+    submissions: u16,
+    marks: &str,
+) -> String {
+    format!(
+        "{} {title} · сдач: {submissions}{marks}",
+        assignment_status_icon(status)
+    )
+}
+
+pub fn student_assignment_button(status: AssignmentStatus, title: &str) -> String {
+    format!("{} {title}", assignment_status_icon(status))
+}
 pub const BUTTON_MAKEUP_OFF: &str = "🩹 Досдача: выключена";
 
 pub fn makeup_button(until: &str, attempts: u16) -> String {

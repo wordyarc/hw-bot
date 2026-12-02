@@ -1,6 +1,8 @@
 use anyhow::Context;
 use teloxide::payloads::SendMessageSetters;
-use teloxide::types::{ChatId, InlineKeyboardMarkup, KeyboardRemove, MessageId, ReplyMarkup};
+use teloxide::types::{
+    ChatId, InlineKeyboardMarkup, KeyboardRemove, MessageId, ReplyMarkup, ReplyParameters,
+};
 
 use crate::bot::{Bot, HandlerResult, texts};
 use crate::telegram::text::{MESSAGE_LIMIT, utf16_prefix};
@@ -27,6 +29,20 @@ pub(crate) async fn send_message_chunks(
     keyboard: Option<InlineKeyboardMarkup>,
 ) -> HandlerResult {
     send_chunks(bot, chat_id, text, keyboard).await?;
+    Ok(())
+}
+
+pub(crate) async fn send_reply_chunks(
+    bot: &Bot,
+    chat_id: ChatId,
+    source: MessageId,
+    text: &str,
+) -> HandlerResult {
+    for chunk in message_chunks(text) {
+        bot.send_message(chat_id, chunk)
+            .reply_parameters(ReplyParameters::new(source).allow_sending_without_reply())
+            .await?;
+    }
     Ok(())
 }
 

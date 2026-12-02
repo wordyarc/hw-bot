@@ -50,6 +50,10 @@ impl SubmissionHistory {
         self.extra_attempts
     }
 
+    pub fn submission_count(self) -> u16 {
+        self.submission_count
+    }
+
     pub fn has_accepted_submission(self) -> bool {
         self.has_accepted_regular || self.has_accepted_makeup
     }
@@ -834,6 +838,20 @@ impl Submission {
     pub fn is_pending_review(&self) -> bool {
         self.status == SubmissionStatus::PendingReview
     }
+}
+
+pub fn counted(accepted: &[Submission]) -> Option<SubmissionId> {
+    accepted
+        .iter()
+        .max_by_key(|submission| {
+            (
+                submission.grade.map(|grade| {
+                    i32::from(grade.work_score()) - i32::from(grade.course_total_penalty())
+                }),
+                submission.kind == SubmissionKind::Regular,
+            )
+        })
+        .map(Submission::id)
 }
 
 #[cfg(test)]

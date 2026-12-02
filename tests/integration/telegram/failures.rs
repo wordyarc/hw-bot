@@ -13,7 +13,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use hw_bot::app::{AddAssignmentFile, ErrorCode};
 use hw_bot::bot::app_error_message;
 
-use super::flows::{manage_assignment, open_assignment, open_course, open_submission_prompt};
+use super::flows::{
+    manage_assignment, open_assignment, open_course, open_grant_from_work, open_submission_prompt,
+};
 use crate::harness::TestApp;
 use crate::harness::telegram::*;
 use crate::harness::telegram_scenario::{Button, TelegramScenario};
@@ -630,22 +632,13 @@ async fn failed_confirmation_does_not_grant_attempts_twice() {
     let app = TestApp::start().await;
     let telegram = TelegramScenario::new().await;
     let (cancellation, mut task) = start_bot(&app, &telegram.server);
-    manage_assignment(&app, &telegram, app.assignment()).await;
-    telegram
-        .click_button(
-            app.teacher(),
-            &cb(callbacks::ASSIGNMENT_STUDENTS_PREFIX, app.assignment()),
-        )
-        .await;
-    telegram
-        .click_button(
-            app.teacher(),
-            &cb(
-                callbacks::STUDENT_PREFIX,
-                app.fixture.student.id().as_uuid(),
-            ),
-        )
-        .await;
+    open_grant_from_work(
+        &app,
+        &telegram,
+        app.assignment(),
+        app.fixture.student.id().as_uuid(),
+    )
+    .await;
     let amount = telegram
         .button(
             app.teacher(),

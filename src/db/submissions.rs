@@ -391,6 +391,23 @@ pub async fn list_for_student(
     .collect()
 }
 
+pub async fn accepted_or_pending_for_student(
+    executor: impl PgExecutor<'_>,
+    assignment_id: AssignmentId,
+    student_id: UserId,
+) -> DbResult<Vec<Submission>> {
+    select_submissions!(
+        "where assignment_id = $1 and student_id = $2 and status in ('accepted', 'pending_review')",
+        assignment_id.as_uuid(),
+        student_id.as_uuid(),
+    )
+    .fetch_all(executor)
+    .await?
+    .into_iter()
+    .map(Submission::try_from)
+    .collect()
+}
+
 pub async fn latest_for_student(
     executor: impl PgExecutor<'_>,
     assignment_id: AssignmentId,

@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hw_bot::bot::{callbacks, texts};
 use hw_bot::test_support::ASSIGNMENT_BODY;
 use uuid::Uuid;
@@ -29,6 +30,58 @@ pub(super) async fn manage_assignment(
     open_course(app, telegram).await;
     telegram
         .click_button(app.teacher(), &cb(callbacks::MANAGE_PREFIX, assignment))
+        .await
+}
+
+pub(super) fn encoded(id: Uuid) -> String {
+    URL_SAFE_NO_PAD.encode(id.as_bytes())
+}
+
+pub(super) fn pair(prefix: &str, first: Uuid, second: Uuid) -> String {
+    format!("{prefix}{}:{}", encoded(first), encoded(second))
+}
+
+pub(super) async fn open_student_works(
+    app: &TestApp,
+    telegram: &TelegramScenario,
+    assignment: Uuid,
+) -> Button {
+    manage_assignment(app, telegram, assignment).await;
+    telegram
+        .click_button(
+            app.teacher(),
+            &cb(callbacks::ASSIGNMENT_STUDENTS_PREFIX, assignment),
+        )
+        .await
+}
+
+pub(super) async fn open_student_work(
+    app: &TestApp,
+    telegram: &TelegramScenario,
+    assignment: Uuid,
+    student: Uuid,
+) -> Button {
+    open_student_works(app, telegram, assignment).await;
+    telegram
+        .click_button(
+            app.teacher(),
+            &pair(callbacks::STUDENT_WORK_PREFIX, assignment, student),
+        )
+        .await
+}
+
+pub(super) async fn open_grant_from_work(
+    app: &TestApp,
+    telegram: &TelegramScenario,
+    assignment: Uuid,
+    student: Uuid,
+) -> Button {
+    open_student_work(app, telegram, assignment, student).await;
+    telegram
+        .click_button(
+            app.teacher(),
+            &pair(callbacks::GRANT_ATTEMPTS_PREFIX, assignment, student),
+        )
         .await
 }
 

@@ -6,7 +6,7 @@ use serde_json::json;
 use wiremock::Mock;
 use wiremock::matchers::{body_partial_json, method, path};
 
-use super::flows::{manage_assignment, open_course, open_submission_prompt};
+use super::flows::{manage_assignment, open_course, open_submission_prompt, pair};
 use crate::harness::TestApp;
 use crate::harness::telegram::*;
 use crate::harness::telegram_scenario::TelegramScenario;
@@ -179,8 +179,9 @@ async fn navigation_from_an_older_message_still_opens_the_screen() {
     telegram
         .button(
             app.teacher(),
-            &cb(
-                callbacks::STUDENT_PREFIX,
+            &pair(
+                callbacks::STUDENT_WORK_PREFIX,
+                assignment,
                 app.fixture.student.id().as_uuid(),
             ),
         )

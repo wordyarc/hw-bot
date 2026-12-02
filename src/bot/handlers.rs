@@ -530,6 +530,21 @@ pub(super) async fn handle_callback(
             CallbackAction::Informational(InformationalAction::GradeSheet { course_id }) => {
                 teacher::send_grade_sheet(screen, course_id).await
             }
+            CallbackAction::Informational(InformationalAction::OpenStudentWork {
+                assignment_id,
+                student_id,
+            }) => teacher::open_student_work(screen, assignment_id, student_id).await,
+            CallbackAction::Informational(InformationalAction::StudentWorkPage {
+                assignment_id,
+                student_id,
+                page,
+            }) => {
+                teacher::student_work_page(screen, message_id, assignment_id, student_id, page)
+                    .await
+            }
+            CallbackAction::Informational(InformationalAction::Attempt(submission_id)) => {
+                teacher::send_attempt_text(screen, message_id, submission_id).await
+            }
             CallbackAction::Noop => Ok(()),
         }
     }
@@ -563,6 +578,9 @@ async fn handle_replayable_action(
                 PageTarget::History(id) => student::show_history(screen, id, page).await,
                 PageTarget::StudentGrades(course, student) => {
                     teacher::show_student_grades_page(screen, course, student, page, None).await
+                }
+                PageTarget::StudentAssignments(course, student) => {
+                    teacher::show_student_assignments_page(screen, course, student, page).await
                 }
                 PageTarget::Roster(course) => {
                     let page = PageRequest::sized(number, ROSTER_PAGE_SIZE);
@@ -623,6 +641,12 @@ async fn handle_replayable_action(
         }
         ReplayableAction::PickReview(submission_id) => {
             review::open(screen, submission_id, ReviewOrigin::List).await
+        }
+        ReplayableAction::ReviewFromHistory(submission_id) => {
+            review::open(screen, submission_id, ReviewOrigin::History).await
+        }
+        ReplayableAction::GrantAttempts(assignment_id, student_id) => {
+            teacher::ask_attempt_amount(screen, assignment_id, student_id).await
         }
         ReplayableAction::Admin(nav) => admin::open(screen, nav).await,
     }
@@ -823,10 +847,10 @@ mod tests {
     use super::*;
     use crate::bot::callbacks::AmountChoice;
     use crate::bot::views::{
-        ReviewButtons, assignment_actions_keyboard, attempts_keyboard, review_keyboard,
-        student_menu, teacher_menu,
+        ReviewButtons, ReviewedWork, assignment_actions_keyboard, attempts_keyboard,
+        review_keyboard, student_menu, teacher_menu,
     };
-    use crate::domain::{SubmissionId, TeachingCourseId, UserId};
+    use crate::domain::{AssignmentId, SubmissionId, TeachingCourseId, UserId};
 
     #[test]
     fn command_names_match_the_declared_bot_commands() {
@@ -1007,13 +1031,14 @@ mod tests {
     fn every_button_the_bot_sends_is_routable() {
         use crate::app::{
             AssignmentStudentSummary, CourseStudent, MakeupQuestion, StudentAssignment,
-            TeachingCourseDetails, UndecidedAssignment,
+            StudentAssignmentState, StudentWork, StudentWorkRow, TeachingCourseDetails,
+            UndecidedAssignment,
         };
         use crate::bot::assignment_form::{AssignmentTerms, TermsForm, TermsStep};
         use crate::bot::callbacks::MakeupFormAction;
         use crate::bot::makeup_form::{MakeupForm, MakeupStep};
         use crate::bot::views::{
-            AssignmentAction, AssignmentFilesButtons, MakeupFollowupButtons, ReviewButtons,
+            AssignmentAction, AssignmentFilesButtons, MakeupFollowupButtons,
             assignment_files_keyboard, assignment_groups_keyboard, assignment_students_keyboard,
             attempts_keyboard, calendar_keyboard, confirm_file_deletion_keyboard,
             confirm_invite_rotation_keyboard, contact_keyboard, course_assignments_keyboard,
@@ -1025,14 +1050,16 @@ mod tests {
             registration_groups_keyboard, reopen_assignment_keyboard, review_decision_keyboard,
             review_hub_keyboard, review_list_keyboard, review_score_keyboard, roster_keyboard,
             sandbox_keyboard, student_assignment_keyboard, student_assignments_keyboard,
-            student_grades_keyboard, student_keyboard, subjects_keyboard,
-            submission_history_keyboard, teacher_keyboard, terms_exit_keyboard, terms_form_view,
-            terms_keyboard, withdrawal_confirmation_keyboard, withdrawal_hint_keyboard,
+            student_grades_keyboard, student_keyboard, student_work_assignments_keyboard,
+            student_work_keyboard, subjects_keyboard, submission_history_keyboard,
+            teacher_keyboard, terms_exit_keyboard, terms_form_view, terms_keyboard,
+            withdrawal_confirmation_keyboard, withdrawal_hint_keyboard,
         };
         use crate::domain::{
             CourseMakeup, DeductedFrom, FilePresentation, Grading, StoredFileId,
-            StoredFileMetadata, StoredFileOwner, StoredFileParts, SubmissionKind,
+            StoredFileMetadata, StoredFileOwner, StoredFileParts, SubmissionKind, SubmissionStatus,
         };
+        use crate::pagination::Page;
         use crate::test_support::{
             assignment, course_for, history, student, student_group, subject, teacher,
             teaching_course, vladivostok,
@@ -1093,6 +1120,42 @@ mod tests {
         let contact = InformationalAction::StudentContact {
             course_id: course.id(),
             student_id,
+        };
+        let reviewed_work = || ReviewedWork {
+            submission_id: SubmissionId::new(),
+            course_id: course.id(),
+            assignment_id: assignment.id(),
+            student_id,
+        };
+        let work_row = |status| StudentWorkRow {
+            submission_id: SubmissionId::new(),
+            attempt_number: 1,
+            kind: SubmissionKind::Regular,
+            status,
+            submitted_at: Utc::now(),
+            withdrawn_at: None,
+            grade: None,
+            reviewer_name: None,
+            review_comment: None,
+            counted: false,
+        };
+        let work = |page, next_page, pending| StudentWork {
+            assignment: assignment.clone(),
+            subject: subject("Single"),
+            student: student(2, &group),
+            group_code: "test-group".to_owned(),
+            history: history().used(2).build(),
+            makeup_pool: None,
+            pending,
+            submissions: Page {
+                items: vec![
+                    work_row(SubmissionStatus::PendingReview),
+                    work_row(SubmissionStatus::Withdrawn),
+                    work_row(SubmissionStatus::Rejected),
+                ],
+                page,
+                next_page,
+            },
         };
 
         let terms = AssignmentTerms {
@@ -1161,22 +1224,38 @@ mod tests {
             submission_history_keyboard(assignment.id(), 1, Some(2)),
             courses_keyboard(&[single, stream.clone()]),
             review_keyboard(
-                SubmissionId::new(),
-                course.id(),
-                student_id,
+                reviewed_work(),
                 ReviewButtons {
                     accept: Some(texts::BUTTON_ACCEPT.to_owned()),
                     rework: true,
+                    submissions: 3,
                 },
             ),
             review_keyboard(
-                SubmissionId::new(),
-                course.id(),
-                student_id,
+                reviewed_work(),
                 ReviewButtons {
                     accept: None,
                     rework: false,
+                    submissions: 1,
                 },
+            ),
+            student_work_keyboard(&work(0, Some(1), Some(SubmissionId::new()))),
+            student_work_keyboard(&work(3, None, None)),
+            student_work_keyboard(&StudentWork {
+                submissions: Page {
+                    items: Vec::new(),
+                    page: 4,
+                    next_page: None,
+                },
+                ..work(0, None, None)
+            }),
+            student_work_assignments_keyboard(
+                course.id(),
+                student_id,
+                &[StudentAssignmentState {
+                    assignment: assignment.clone(),
+                    history: history().build(),
+                }],
             ),
             review_decision_keyboard(SubmissionId::new()),
             review_hub_keyboard(17, &subject_queues, 5),
@@ -1422,12 +1501,16 @@ mod tests {
     fn review_callbacks_carry_the_submission_the_buttons_belong_to() {
         let submission_id = SubmissionId::new();
         let keyboard = review_keyboard(
-            submission_id,
-            TeachingCourseId::new(),
-            UserId::new(),
+            ReviewedWork {
+                submission_id,
+                course_id: TeachingCourseId::new(),
+                assignment_id: AssignmentId::new(),
+                student_id: UserId::new(),
+            },
             ReviewButtons {
                 accept: Some(texts::BUTTON_ACCEPT.to_owned()),
                 rework: true,
+                submissions: 1,
             },
         );
         let json = serde_json::to_value(keyboard).unwrap();

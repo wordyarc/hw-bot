@@ -36,6 +36,10 @@ pub const INVITE_PREFIX: &str = "invite:";
 pub const GRADES_PREFIX: &str = "grades:";
 pub const CONTACT_PREFIX: &str = "contact:";
 pub const GRADE_SHEET_PREFIX: &str = "grade-sheet:";
+pub const STUDENT_WORK_PREFIX: &str = "work:";
+pub const STUDENT_WORK_PAGE_PREFIX: &str = "workp:";
+pub const ATTEMPT_TEXT_PREFIX: &str = "work-sub:";
+pub const GRANT_ATTEMPTS_PREFIX: &str = "grant:";
 pub const MAKEUP_PREFIX: &str = "makeup:";
 pub const PUBLISH_PREFIX: &str = "publish:";
 pub const ARCHIVE_PREFIX: &str = "archive:";
@@ -105,6 +109,7 @@ pub const REVIEW_ACCEPT_PREFIX: &str = "review:accept:";
 pub const REVIEW_REJECT_PREFIX: &str = "review:reject:";
 pub const REVIEW_OPEN_PREFIX: &str = "review:open:";
 pub const REVIEW_PICK_PREFIX: &str = "review:pick:";
+pub const REVIEW_FROM_HISTORY_PREFIX: &str = "review:hist:";
 pub const REVIEW_REWORK_PREFIX: &str = "review:rework:";
 pub const REVIEW_CHANGE_PREFIX: &str = "review:change:";
 pub const SANDBOX_ACCEPT_ALL: &str = "sandbox:accept-all";
@@ -148,6 +153,16 @@ pub(super) enum InformationalAction {
     GradeSheet {
         course_id: TeachingCourseId,
     },
+    OpenStudentWork {
+        assignment_id: AssignmentId,
+        student_id: UserId,
+    },
+    StudentWorkPage {
+        assignment_id: AssignmentId,
+        student_id: UserId,
+        page: u32,
+    },
+    Attempt(SubmissionId),
 }
 
 impl InformationalAction {
@@ -163,6 +178,29 @@ impl InformationalAction {
             ),
             Self::GradeSheet { course_id } => {
                 format!("{GRADE_SHEET_PREFIX}{}", encode_id(course_id.as_uuid()))
+            }
+            Self::OpenStudentWork {
+                assignment_id,
+                student_id,
+            } => format!(
+                "{STUDENT_WORK_PREFIX}{}:{}",
+                encode_id(assignment_id.as_uuid()),
+                encode_id(student_id.as_uuid()),
+            ),
+            Self::StudentWorkPage {
+                assignment_id,
+                student_id,
+                page,
+            } => format!(
+                "{STUDENT_WORK_PAGE_PREFIX}{}:{}:{page}",
+                encode_id(assignment_id.as_uuid()),
+                encode_id(student_id.as_uuid()),
+            ),
+            Self::Attempt(submission_id) => {
+                format!(
+                    "{ATTEMPT_TEXT_PREFIX}{}",
+                    encode_id(submission_id.as_uuid())
+                )
             }
         }
     }
@@ -197,6 +235,54 @@ fn parse_grade_sheet(data: &str) -> Option<InformationalAction> {
     })
 }
 
+fn decode_assignment_student(value: &str) -> Option<(AssignmentId, UserId)> {
+    let (assignment, student) = value.split_once(':')?;
+    Some((
+        AssignmentId::from_uuid(decode_id(assignment)?),
+        UserId::from_uuid(decode_id(student)?),
+    ))
+}
+
+fn parse_student_work(data: &str) -> Option<CallbackAction> {
+    if data.len() > 64 {
+        return None;
+    }
+    if let Some(value) = data.strip_prefix(STUDENT_WORK_PREFIX) {
+        let (assignment_id, student_id) = decode_assignment_student(value)?;
+        return Some(Informational(InformationalAction::OpenStudentWork {
+            assignment_id,
+            student_id,
+        }));
+    }
+    if let Some(value) = data.strip_prefix(STUDENT_WORK_PAGE_PREFIX) {
+        let (pair, page) = value.rsplit_once(':')?;
+        let (assignment_id, student_id) = decode_assignment_student(pair)?;
+        return Some(Informational(InformationalAction::StudentWorkPage {
+            assignment_id,
+            student_id,
+            page: parse_page_number(page)?,
+        }));
+    }
+    if let Some(value) = data.strip_prefix(ATTEMPT_TEXT_PREFIX) {
+        return Some(Informational(InformationalAction::Attempt(
+            SubmissionId::from_uuid(decode_id(value)?),
+        )));
+    }
+    let (assignment_id, student_id) =
+        decode_assignment_student(data.strip_prefix(GRANT_ATTEMPTS_PREFIX)?)?;
+    Some(Replayable(ReplayableAction::GrantAttempts(
+        assignment_id,
+        student_id,
+    )))
+}
+
+fn parse_page_number(value: &str) -> Option<u32> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ReplayableAction {
     Page(PageTarget, u32),
@@ -214,6 +300,8 @@ pub(super) enum ReplayableAction {
     Gradebook(TeachingCourseId),
     OpenSandboxReview(SubmissionId),
     PickReview(SubmissionId),
+    ReviewFromHistory(SubmissionId),
+    GrantAttempts(AssignmentId, UserId),
     StartWithdrawal(SubmissionId),
     ConfirmWithdrawal(SubmissionId),
     Admin(AdminNav),
@@ -254,6 +342,14 @@ impl ReplayableAction {
             Self::Gradebook(id) => format!("{GRADES_PREFIX}{}", id.as_uuid()),
             Self::OpenSandboxReview(id) => format!("{REVIEW_OPEN_PREFIX}{}", id.as_uuid()),
             Self::PickReview(id) => format!("{REVIEW_PICK_PREFIX}{}", id.as_uuid()),
+            Self::ReviewFromHistory(id) => {
+                format!("{REVIEW_FROM_HISTORY_PREFIX}{}", id.as_uuid())
+            }
+            Self::GrantAttempts(assignment, student) => format!(
+                "{GRANT_ATTEMPTS_PREFIX}{}:{}",
+                encode_id(assignment.as_uuid()),
+                encode_id(student.as_uuid()),
+            ),
             Self::StartWithdrawal(id) => format!("{WITHDRAW_PREFIX}{}", id.as_uuid()),
             Self::ConfirmWithdrawal(id) => format!("{WITHDRAW_CONFIRM_PREFIX}{}", id.as_uuid()),
             Self::Admin(action) => action.callback(),
@@ -275,6 +371,7 @@ pub(super) enum PageTarget {
     Gradebook(TeachingCourseId, StudentGroupId),
     History(AssignmentId),
     StudentGrades(TeachingCourseId, UserId),
+    StudentAssignments(TeachingCourseId, UserId),
     Roster(TeachingCourseId),
 }
 
@@ -298,6 +395,9 @@ impl PageTarget {
             Self::StudentGrades(course, student) => {
                 format!("sg:{}:{}", id(course.as_uuid()), id(student.as_uuid()))
             }
+            Self::StudentAssignments(course, student) => {
+                format!("w:{}:{}", id(course.as_uuid()), id(student.as_uuid()))
+            }
             Self::Roster(course) => format!("r:{}", id(course.as_uuid())),
         };
         format!("{PAGE_PREFIX}{target}:{page}")
@@ -307,10 +407,10 @@ impl PageTarget {
 fn parse_page(data: &str) -> Option<ReplayableAction> {
     let value = data.strip_prefix(PAGE_PREFIX)?;
     let (target, page) = value.rsplit_once(':')?;
-    if page.is_empty() || !page.bytes().all(|byte| byte.is_ascii_digit()) || data.len() > 64 {
+    if data.len() > 64 {
         return None;
     }
-    let page = page.parse().ok()?;
+    let page = parse_page_number(page)?;
     let mut parts = target.split(':');
     let kind = parts.next()?;
     let mut id = || decode_id(parts.next()?);
@@ -332,6 +432,10 @@ fn parse_page(data: &str) -> Option<ReplayableAction> {
         "sg" => {
             PageTarget::StudentGrades(TeachingCourseId::from_uuid(id()?), UserId::from_uuid(id()?))
         }
+        "w" => PageTarget::StudentAssignments(
+            TeachingCourseId::from_uuid(id()?),
+            UserId::from_uuid(id()?),
+        ),
         "r" => PageTarget::Roster(TeachingCourseId::from_uuid(id()?)),
         _ => return None,
     };
@@ -985,6 +1089,11 @@ const ID_ROUTES: &[Route<Uuid, CallbackAction>] = &[
     (REVIEW_PICK_PREFIX, |id| {
         Replayable(ReplayableAction::PickReview(SubmissionId::from_uuid(id)))
     }),
+    (REVIEW_FROM_HISTORY_PREFIX, |id| {
+        Replayable(ReplayableAction::ReviewFromHistory(
+            SubmissionId::from_uuid(id),
+        ))
+    }),
     (WITHDRAW_PREFIX, |id| {
         Replayable(ReplayableAction::StartWithdrawal(SubmissionId::from_uuid(
             id,
@@ -1069,6 +1178,17 @@ fn parse_prefixed(data: &str) -> Option<CallbackAction> {
     }
     if data.starts_with(PAGE_PREFIX) {
         return parse_page(data).map(Replayable);
+    }
+    if [
+        STUDENT_WORK_PREFIX,
+        STUDENT_WORK_PAGE_PREFIX,
+        ATTEMPT_TEXT_PREFIX,
+        GRANT_ATTEMPTS_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| data.starts_with(prefix))
+    {
+        return parse_student_work(data);
     }
     route(ID_ROUTES, data, |value| value.parse().ok())
         .or_else(|| route(AMOUNT_ROUTES, data, parse_amount_value).map(Flow))
@@ -1256,6 +1376,7 @@ mod tests {
             PageTarget::Gradebook(TeachingCourseId::new(), StudentGroupId::new()),
             PageTarget::History(AssignmentId::new()),
             PageTarget::StudentGrades(TeachingCourseId::new(), UserId::new()),
+            PageTarget::StudentAssignments(TeachingCourseId::new(), UserId::new()),
             PageTarget::Roster(TeachingCourseId::new()),
         ] {
             for page in [0, u32::MAX] {
@@ -1364,6 +1485,8 @@ mod tests {
                 page(PageTarget::History(assignment), last),
             Replayable(ReplayableAction::Page(PageTarget::StudentGrades(..), _)) =>
                 page(PageTarget::StudentGrades(course, student), last),
+            Replayable(ReplayableAction::Page(PageTarget::StudentAssignments(..), _)) =>
+                page(PageTarget::StudentAssignments(course, student), last),
             Replayable(ReplayableAction::Page(PageTarget::Roster(_), _)) =>
                 page(PageTarget::Roster(course), last),
             Replayable(ReplayableAction::Profile) => Replayable(ReplayableAction::Profile),
@@ -1396,6 +1519,10 @@ mod tests {
                 Replayable(ReplayableAction::OpenSandboxReview(submission)),
             Replayable(ReplayableAction::PickReview(_)) =>
                 Replayable(ReplayableAction::PickReview(submission)),
+            Replayable(ReplayableAction::ReviewFromHistory(_)) =>
+                Replayable(ReplayableAction::ReviewFromHistory(submission)),
+            Replayable(ReplayableAction::GrantAttempts(..)) =>
+                Replayable(ReplayableAction::GrantAttempts(assignment, student)),
             Replayable(ReplayableAction::StartWithdrawal(_)) =>
                 Replayable(ReplayableAction::StartWithdrawal(submission)),
             Replayable(ReplayableAction::ConfirmWithdrawal(_)) =>
@@ -1540,6 +1667,19 @@ mod tests {
                 }),
             Informational(InformationalAction::GradeSheet { .. }) =>
                 Informational(InformationalAction::GradeSheet { course_id: course }),
+            Informational(InformationalAction::OpenStudentWork { .. }) =>
+                Informational(InformationalAction::OpenStudentWork {
+                    assignment_id: assignment,
+                    student_id: student,
+                }),
+            Informational(InformationalAction::StudentWorkPage { .. }) =>
+                Informational(InformationalAction::StudentWorkPage {
+                    assignment_id: assignment,
+                    student_id: student,
+                    page: last,
+                }),
+            Informational(InformationalAction::Attempt(_)) =>
+                Informational(InformationalAction::Attempt(submission)),
             CallbackAction::Noop => CallbackAction::Noop,
             Replayable(ReplayableAction::Page(PageTarget::ClosedCourses, _)) =>
                 page(PageTarget::ClosedCourses, last),
@@ -1820,6 +1960,43 @@ mod tests {
                 Flow(FlowAction::ReturnForRework(submission)),
                 "review:rework:00000000-0000-0000-0000-000000000001",
             ),
+            (
+                Informational(InformationalAction::OpenStudentWork {
+                    assignment_id: assignment,
+                    student_id: UserId::from_uuid(other),
+                }),
+                "work:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg",
+            ),
+            (
+                Informational(InformationalAction::StudentWorkPage {
+                    assignment_id: assignment,
+                    student_id: UserId::from_uuid(other),
+                    page: 2,
+                }),
+                "workp:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg:2",
+            ),
+            (
+                Informational(InformationalAction::Attempt(submission)),
+                "work-sub:AAAAAAAAAAAAAAAAAAAAAQ",
+            ),
+            (
+                Replayable(ReplayableAction::GrantAttempts(
+                    assignment,
+                    UserId::from_uuid(other),
+                )),
+                "grant:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg",
+            ),
+            (
+                Replayable(ReplayableAction::ReviewFromHistory(submission)),
+                "review:hist:00000000-0000-0000-0000-000000000001",
+            ),
+            (
+                Replayable(ReplayableAction::Page(
+                    PageTarget::StudentAssignments(course, UserId::from_uuid(other)),
+                    1,
+                )),
+                "pg:w:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg:1",
+            ),
             (CallbackAction::Noop, "cal:noop"),
         ] {
             assert_eq!(action.callback(), data);
@@ -1855,6 +2032,15 @@ mod tests {
             "makeup:grant",
             "reg-group:done",
             "agroup:all",
+            "work:AAAAAAAAAAAAAAAAAAAAAQ",
+            "work:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg:0",
+            "workp:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg",
+            "workp:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg:-1",
+            "workp:AAAAAAAAAAAAAAAAAAAAAQ:AAAAAAAAAAAAAAAAAAAAAg:4294967296",
+            "work-sub:00000000-0000-0000-0000-000000000001",
+            "grant:AAAAAAAAAAAAAAAAAAAAAQ",
+            "review:hist:not-a-uuid",
+            "pg:w:AAAAAAAAAAAAAAAAAAAAAQ:0",
         ] {
             assert_eq!(parse(invalid), None, "{invalid}");
         }

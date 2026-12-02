@@ -5,7 +5,7 @@ use teloxide::types::{ChatId, InlineKeyboardMarkup, MessageId};
 use super::home::show_home;
 use super::input::{parse_number, require_text, require_text_within};
 use super::reset_dialogue;
-use super::teacher::send_student_grades;
+use super::teacher::{open_student_work, send_student_grades};
 use crate::app::{AppError, ErrorCode, ReviewCard, ReviewSubmission, ReviewedSubmission};
 use crate::bot::Bot;
 use crate::bot::HandlerResult;
@@ -18,10 +18,10 @@ use crate::bot::state::{
 use crate::bot::texts;
 use crate::bot::timezone::BotTimezone;
 use crate::bot::views::{
-    MakeupFollowupButtons, ReviewButtons, SCORE_BUTTONS_LIMIT, list_followup_keyboard, list_text,
-    makeup_followup_keyboard, queue_followup_keyboard, review_decision_keyboard,
-    review_hub_keyboard, review_keyboard, review_list_keyboard, review_score_keyboard,
-    send_message_chunks, teacher_menu,
+    MakeupFollowupButtons, ReviewButtons, ReviewedWork, SCORE_BUTTONS_LIMIT,
+    list_followup_keyboard, list_text, makeup_followup_keyboard, queue_followup_keyboard,
+    review_decision_keyboard, review_hub_keyboard, review_keyboard, review_list_keyboard,
+    review_score_keyboard, send_message_chunks, teacher_menu,
 };
 use crate::domain::{
     DomainError, Grade, Grading, LatePenalty, MaxScore, ReviewDecision, ReviewScore, SubjectId,
@@ -199,12 +199,16 @@ fn offers_rework(item: &ReviewCard, now: DateTime<Utc>) -> bool {
 
 fn item_keyboard(item: &ReviewCard, now: DateTime<Utc>) -> InlineKeyboardMarkup {
     review_keyboard(
-        item.submission.id(),
-        item.assignment.teaching_course_id(),
-        item.student.id(),
+        ReviewedWork {
+            submission_id: item.submission.id(),
+            course_id: item.assignment.teaching_course_id(),
+            assignment_id: item.assignment.id(),
+            student_id: item.student.id(),
+        },
         ReviewButtons {
             accept: accept_label(item),
             rework: offers_rework(item, now),
+            submissions: item.history.submission_count(),
         },
     )
 }
@@ -409,6 +413,10 @@ pub(super) async fn submit_comment(step: TextStep<'_>, pending: PendingComment) 
                     send_queue_followup(screen, origin, reviewed.subject.name().as_str()).await?;
                 }
             }
+            if origin == ReviewOrigin::History {
+                open_student_work(screen, submission.assignment_id(), submission.student_id())
+                    .await?;
+            }
         }
         Err(error) if review_closed(&error) => {
             close_review(screen, telegram_user_id, error).await?;
@@ -493,7 +501,7 @@ async fn send_queue_followup(
                 (left != Some(0)).then(list_followup_keyboard),
             )
         }
-        ReviewOrigin::Makeups | ReviewOrigin::Sandbox => return Ok(()),
+        ReviewOrigin::Makeups | ReviewOrigin::Sandbox | ReviewOrigin::History => return Ok(()),
     };
     let message = screen.bot().send_message(screen.chat_id(), text);
     match keyboard {

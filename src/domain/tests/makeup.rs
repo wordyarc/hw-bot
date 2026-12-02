@@ -3,8 +3,9 @@ use chrono::{DateTime, Duration, Utc};
 use super::{Fixture, fixture, reviewed_at};
 use crate::domain::{
     Acceptance, Assignment, CourseMakeup, DeductedFrom, DomainError, DomainResult, Grade, Grading,
-    LatePolicy, MAX_ATTEMPTS, MakeupOffer, MakeupPool, MakeupRequest, MakeupTerms,
+    LatePolicy, MAX_ATTEMPTS, MakeupOffer, MakeupPool, MakeupRequest, MakeupTerms, Submission,
     SubmissionHistory, SubmissionKind, SubmissionStart, SubmissionStatus, TeachingCourse, User,
+    counted,
 };
 use crate::test_support::{ReviewShortcuts, assignment, history, out_of, submission, t0, teacher};
 
@@ -838,4 +839,125 @@ fn a_pass_fail_makeup_is_accepted_without_a_grade() {
 
     assert_eq!(makeup.status(), SubmissionStatus::Accepted);
     assert_eq!(makeup.grade(), None);
+}
+
+fn accepted_regular(
+    work: &Assignment,
+    fixture: &Fixture,
+    submitted_at: DateTime<Utc>,
+    score: Option<u16>,
+) -> Submission {
+    let mut regular = submission(work, &fixture.student)
+        .submitted_at(submitted_at)
+        .build();
+    regular
+        .accept(
+            work,
+            &fixture.course,
+            &fixture.teacher,
+            score.map(|value| out_of(value, 10)),
+            "Принято",
+            reviewed_at(),
+        )
+        .unwrap();
+    regular
+}
+
+fn accepted_makeup(work: &Assignment, fixture: &Fixture) -> Submission {
+    let mut makeup = submission(work, &fixture.student)
+        .submitted_at(after_closing(work))
+        .makeup(makeup_with_used(0))
+        .build();
+    makeup
+        .accept(
+            work,
+            &fixture.course,
+            &fixture.teacher,
+            None,
+            "Зачтено",
+            reviewed_at(),
+        )
+        .unwrap();
+    makeup
+}
+
+fn scored_with_credit(fixture: &Fixture, credit: u16) -> Assignment {
+    assignment(&fixture.course, &fixture.teacher)
+        .scored(10)
+        .makeup_credit(credit)
+        .published()
+        .build()
+}
+
+#[test]
+fn a_makeup_above_a_work_with_a_course_total_penalty_is_counted() {
+    let fixture = fixture();
+    let work = assignment(&fixture.course, &fixture.teacher)
+        .scored(10)
+        .late_policy(7, 3, 2, DeductedFrom::CourseTotal)
+        .makeup_credit(6)
+        .published()
+        .build();
+    let regular = accepted_regular(
+        &work,
+        &fixture,
+        work.deadline_at() + Duration::hours(1),
+        Some(4),
+    );
+    let makeup = accepted_makeup(&work, &fixture);
+    let grade = regular.grade().unwrap();
+    assert_eq!((grade.work_score(), grade.course_total_penalty()), (4, 3));
+
+    assert_eq!(counted(&[regular, makeup.clone()]), Some(makeup.id()));
+}
+
+#[test]
+fn a_work_above_a_makeup_is_counted() {
+    let fixture = fixture();
+    let work = scored_with_credit(&fixture, 4);
+    let regular = accepted_regular(&work, &fixture, work.created_at(), Some(5));
+    let makeup = accepted_makeup(&work, &fixture);
+
+    assert_eq!(counted(&[makeup, regular.clone()]), Some(regular.id()));
+}
+
+#[test]
+fn an_equal_makeup_leaves_the_regular_work_counted() {
+    let fixture = fixture();
+    let work = scored_with_credit(&fixture, 5);
+    let regular = accepted_regular(&work, &fixture, work.created_at(), Some(5));
+    let makeup = accepted_makeup(&work, &fixture);
+
+    assert_eq!(
+        counted(&[makeup.clone(), regular.clone()]),
+        Some(regular.id())
+    );
+    assert_eq!(counted(&[regular.clone(), makeup]), Some(regular.id()));
+}
+
+#[test]
+fn two_pass_fail_acceptances_count_the_regular_work() {
+    let fixture = fixture();
+    let work = assignment(&fixture.course, &fixture.teacher)
+        .makeup(MakeupTerms::PassFail)
+        .published()
+        .build();
+    let regular = accepted_regular(&work, &fixture, work.created_at(), None);
+    let makeup = accepted_makeup(&work, &fixture);
+
+    assert_eq!(counted(&[makeup, regular.clone()]), Some(regular.id()));
+}
+
+#[test]
+fn a_single_acceptance_is_counted() {
+    let fixture = fixture();
+    let work = scored_with_credit(&fixture, 6);
+    let makeup = accepted_makeup(&work, &fixture);
+
+    assert_eq!(counted(std::slice::from_ref(&makeup)), Some(makeup.id()));
+}
+
+#[test]
+fn nothing_is_counted_without_acceptances() {
+    assert_eq!(counted(&[]), None);
 }

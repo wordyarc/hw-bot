@@ -434,6 +434,39 @@ pub async fn list_archived_for_student(
     )
 }
 
+pub async fn list_issued_to_group(
+    executor: impl PgExecutor<'_>,
+    course_id: TeachingCourseId,
+    group_id: StudentGroupId,
+    page: PageRequest,
+) -> DbResult<Vec<Assignment>> {
+    select_assignments!(
+        "",
+        r#"
+        from assignments
+        where teaching_course_id = $1
+          and published_at is not null
+          and exists (
+              select 1
+              from assignment_groups issued
+              where issued.assignment_id = assignments.id
+                and issued.student_group_id = $2
+          )
+        order by deadline_at, id
+        limit $3 offset $4
+        "#,
+        course_id.as_uuid(),
+        group_id.as_uuid(),
+        page.fetch_limit(),
+        page.offset(),
+    )
+    .fetch_all(executor)
+    .await?
+    .into_iter()
+    .map(|row| Assignment::try_from(assignment_row!(row)))
+    .collect()
+}
+
 pub async fn list_for_course(
     executor: impl PgExecutor<'_>,
     teaching_course_id: TeachingCourseId,

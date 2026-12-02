@@ -580,3 +580,91 @@ fn a_followup_offers_the_next_work_of_its_stream_only_while_work_is_left() {
         vec![ReplayableAction::ReviewHub.callback()]
     );
 }
+
+fn student_work(
+    rows: Vec<crate::app::StudentWorkRow>,
+    pending: Option<SubmissionId>,
+) -> StudentWork {
+    use crate::test_support::{
+        assignment, course_for, history, student, student_group, subject, teacher,
+    };
+    let teacher = teacher(1);
+    let group = student_group("group");
+    let course = course_for(&group, &teacher);
+    StudentWork {
+        assignment: assignment(&course, &teacher).build(),
+        subject: subject("Rust"),
+        student: student(2, &group),
+        group_code: "group".to_owned(),
+        history: history().used(2).build(),
+        makeup_pool: None,
+        pending,
+        submissions: crate::pagination::Page {
+            items: rows,
+            page: 0,
+            next_page: None,
+        },
+    }
+}
+
+fn work_row(number: u16, status: SubmissionStatus) -> crate::app::StudentWorkRow {
+    crate::app::StudentWorkRow {
+        submission_id: SubmissionId::new(),
+        attempt_number: number,
+        kind: SubmissionKind::Regular,
+        status,
+        submitted_at: t0(),
+        withdrawn_at: (status == SubmissionStatus::Withdrawn).then(t0),
+        grade: None,
+        reviewer_name: None,
+        review_comment: None,
+        counted: false,
+    }
+}
+
+fn labels(keyboard: &InlineKeyboardMarkup) -> Vec<&str> {
+    keyboard
+        .inline_keyboard
+        .iter()
+        .flatten()
+        .map(|button| button.text.as_str())
+        .collect()
+}
+
+#[test]
+fn a_withdrawn_submission_has_no_text_button_on_the_work_card() {
+    let keyboard = student_work_keyboard(&student_work(
+        vec![
+            work_row(2, SubmissionStatus::Rejected),
+            work_row(1, SubmissionStatus::Withdrawn),
+        ],
+        None,
+    ));
+
+    let labels = labels(&keyboard);
+    assert!(labels.contains(&texts::attempt_button(2).as_str()));
+    assert!(!labels.contains(&texts::attempt_button(1).as_str()));
+    assert!(!labels.contains(&texts::BUTTON_REVIEW_FROM_HISTORY));
+}
+
+#[test]
+fn a_pending_submission_adds_the_review_button_to_the_work_card() {
+    let pending = SubmissionId::new();
+    let keyboard = student_work_keyboard(&student_work(
+        vec![work_row(1, SubmissionStatus::PendingReview)],
+        Some(pending),
+    ));
+
+    let review = keyboard
+        .inline_keyboard
+        .iter()
+        .flatten()
+        .find(|button| button.text == texts::BUTTON_REVIEW_FROM_HISTORY)
+        .expect("a review button");
+    assert_eq!(
+        review.kind,
+        teloxide::types::InlineKeyboardButtonKind::CallbackData(
+            ReplayableAction::ReviewFromHistory(pending).callback()
+        )
+    );
+}

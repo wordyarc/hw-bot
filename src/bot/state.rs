@@ -264,14 +264,14 @@ impl BotState {
         &self,
         message_id: MessageId,
         student_id: UserId,
-    ) -> Option<(StudentListPurpose, StudentList)> {
-        let (purpose, list) = match self {
+    ) -> Option<(TeachingCourseId, StudentList)> {
+        let (course_id, list) = match self {
             Self::Flow(FlowState::ChoosingStudent {
                 message_id,
-                purpose,
+                course_id,
                 student_ids,
             }) => (
-                *purpose,
+                *course_id,
                 StudentList {
                     message_id: *message_id,
                     student_ids: student_ids.clone(),
@@ -281,16 +281,11 @@ impl BotState {
                 course_id,
                 list: Some(list),
                 ..
-            }) => (
-                StudentListPurpose::Grades {
-                    course_id: *course_id,
-                },
-                list.clone(),
-            ),
+            }) => (*course_id, list.clone()),
             _ => return None,
         };
         (list.message_id == message_id && list.student_ids.contains(&student_id))
-            .then_some((purpose, list))
+            .then_some((course_id, list))
     }
 
     pub(super) fn awaiting_attempt_amount(
@@ -488,12 +483,7 @@ pub(super) enum ReviewOrigin {
     List,
     Makeups,
     Sandbox,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum StudentListPurpose {
-    Grades { course_id: TeachingCourseId },
-    ExtraAttempts { assignment_id: AssignmentId },
+    History,
 }
 
 #[derive(Clone, Default)]
@@ -798,7 +788,7 @@ pub(super) enum FlowState {
     },
     ChoosingStudent {
         message_id: MessageId,
-        purpose: StudentListPurpose,
+        course_id: TeachingCourseId,
         student_ids: Vec<UserId>,
     },
     AwaitingAttemptAmount {

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use sqlx::postgres::PgExecutor;
 use uuid::Uuid;
@@ -341,6 +343,29 @@ pub async fn profile_statistics(
         pending: checked_num_cast("profile.pending", row.pending)?,
         courses: checked_num_cast("profile.courses", row.courses)?,
     })
+}
+
+pub async fn display_names(
+    executor: impl PgExecutor<'_>,
+    ids: &[UserId],
+) -> DbResult<HashMap<UserId, String>> {
+    let ids: Vec<Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
+    let rows = sqlx::query!(
+        r#"
+        select users.id, users.display_name
+        from unnest($1::uuid[]) as requested (id)
+        join users
+          on users.id = requested.id
+        "#,
+        ids.as_slice(),
+    )
+    .fetch_all(executor)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|row| (UserId::from_uuid(row.id), row.display_name))
+        .collect())
 }
 
 pub async fn list_student_names(

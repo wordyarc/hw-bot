@@ -14,8 +14,8 @@ use crate::domain::{
 };
 use crate::pagination::{Page, PageRequest};
 use crate::read_models::{
-    AssignmentGrade, CourseRoster, CourseStudent, GradeSheet, RosterGroup, TeachingCourseDetails,
-    UndecidedAssignment, VersionedAssignment,
+    AssignmentGrade, CourseRoster, CourseStudent, GradeSheet, RosterGroup, StudentAssignmentState,
+    StudentAssignments, TeachingCourseDetails, UndecidedAssignment, VersionedAssignment,
 };
 
 #[derive(Clone, Debug)]
@@ -341,6 +341,34 @@ impl CourseService {
             grades,
             group_id,
             makeup_pool,
+        })
+    }
+
+    pub async fn student_assignments(
+        &self,
+        actor: Actor,
+        course_id: TeachingCourseId,
+        student_id: UserId,
+        page: PageRequest,
+    ) -> AppResult<StudentAssignments> {
+        let (course, student, group_id) = self
+            .managed_student(actor, course_id, student_id, "read student assignments")
+            .await?;
+        let assignments =
+            db::assignments::list_issued_to_group(&self.pool, course.id(), group_id, page).await?;
+        let ids: Vec<_> = assignments.iter().map(Assignment::id).collect();
+        let mut histories = db::submissions::load_histories(&self.pool, &ids, student.id()).await?;
+        let rows = assignments
+            .into_iter()
+            .map(|assignment| StudentAssignmentState {
+                history: histories.remove(&assignment.id()).unwrap_or_default(),
+                assignment,
+            })
+            .collect();
+
+        Ok(StudentAssignments {
+            student,
+            assignments: Page::from_rows(rows, page),
         })
     }
 

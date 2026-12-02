@@ -4,7 +4,7 @@ use crate::app::{CourseStudent, GradebookEntry, StudentGradesCard};
 use crate::bot::HandlerResult;
 use crate::bot::callbacks::PageTarget;
 use crate::bot::context::ActorChat;
-use crate::bot::state::{BotState, FlowState, ScreenState, StudentList, StudentListPurpose};
+use crate::bot::state::{BotState, FlowState, ScreenState, StudentList};
 use crate::bot::texts;
 use crate::bot::views::{
     gradebook_groups_keyboard, gradebook_students_keyboard, paginated_keyboard, send_screen,
@@ -80,7 +80,7 @@ async fn render_gradebook(
         .dialogue()
         .update(BotState::Flow(FlowState::ChoosingStudent {
             message_id: message.id,
-            purpose: StudentListPurpose::Grades { course_id },
+            course_id,
             student_ids: students
                 .items
                 .iter()

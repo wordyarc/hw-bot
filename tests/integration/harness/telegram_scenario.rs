@@ -62,6 +62,7 @@ pub fn callbacks_of(message: &Value) -> Vec<String> {
 struct State {
     updates: Vec<Value>,
     messages: Vec<Value>,
+    deleted: Vec<(i64, i32)>,
     next_message: i32,
     acknowledged_offset: u64,
 }
@@ -209,6 +210,13 @@ impl TelegramScenario {
                         return bad_request(MESSAGE_TOO_LONG);
                     }
                     let mut state = messages.lock().unwrap();
+                    let edited = (
+                        body["chat_id"].as_i64().unwrap(),
+                        body["message_id"].as_i64().unwrap() as i32,
+                    );
+                    if state.deleted.contains(&edited) {
+                        return bad_request(&teloxide::ApiError::MessageToEditNotFound.to_string());
+                    }
                     let message = state
                         .messages
                         .iter_mut()
@@ -236,6 +244,10 @@ impl TelegramScenario {
                 .await;
         }
         Self { server, state }
+    }
+
+    pub fn delete(&self, user: i64, message_id: i32) {
+        self.state.lock().unwrap().deleted.push((user, message_id));
     }
 
     pub fn message(&self, user: i64, text: &str) {

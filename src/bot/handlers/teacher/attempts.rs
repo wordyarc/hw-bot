@@ -9,7 +9,7 @@ use crate::bot::callbacks::{AmountChoice, FlowAction, PageTarget};
 use crate::bot::context::{ActorChat, TextStep};
 use crate::bot::handlers::input::require_attempts;
 use crate::bot::handlers::reset_dialogue;
-use crate::bot::state::{BotState, FlowState, StudentListPurpose};
+use crate::bot::state::{BotState, FlowState};
 use crate::bot::texts;
 use crate::bot::views::{
     assignment_students_keyboard, attempts_keyboard, list_text, paginated_keyboard,
@@ -26,7 +26,6 @@ pub(crate) async fn show_students_page(
     let actor = screen.actor();
     let bot = screen.bot();
     let chat_id = screen.chat_id();
-    let dialogue = screen.dialogue();
     let services = screen.services();
     let AssignmentStudents {
         assignment,
@@ -69,25 +68,13 @@ pub(crate) async fn show_students_page(
         send_message_chunks(bot, chat_id, &text, None).await?;
     }
 
-    let message = bot
-        .send_message(chat_id, texts::CHOOSE_STUDENT_PROMPT)
+    bot.send_message(chat_id, texts::CHOOSE_STUDENT_PROMPT)
         .reply_markup(paginated_keyboard(
             assignment_students_keyboard(assignment_id, &students.items, with_groups),
             PageTarget::Students(assignment_id),
             students.page,
             students.next_page,
         ))
-        .await?;
-    dialogue
-        .update(BotState::Flow(FlowState::ChoosingStudent {
-            message_id: message.id,
-            purpose: StudentListPurpose::ExtraAttempts { assignment_id },
-            student_ids: students
-                .items
-                .iter()
-                .map(|item| item.student.id())
-                .collect(),
-        }))
         .await?;
     Ok(())
 }
@@ -98,23 +85,24 @@ pub(crate) async fn select_student(
     student_id: UserId,
     state: BotState,
 ) -> HandlerResult {
-    let Some((purpose, list)) = state.choosing_student(message_id, student_id) else {
+    let Some((course_id, list)) = state.choosing_student(message_id, student_id) else {
         return screen.stale().await;
     };
-    let assignment_id = match purpose {
-        StudentListPurpose::Grades { course_id } => {
-            return show_student_grades_page(
-                screen,
-                course_id,
-                student_id,
-                PageRequest::default(),
-                Some(list),
-            )
-            .await;
-        }
-        StudentListPurpose::ExtraAttempts { assignment_id } => assignment_id,
-    };
+    show_student_grades_page(
+        screen,
+        course_id,
+        student_id,
+        PageRequest::default(),
+        Some(list),
+    )
+    .await
+}
 
+pub(crate) async fn ask_attempt_amount(
+    screen: ActorChat<'_>,
+    assignment_id: AssignmentId,
+    student_id: UserId,
+) -> HandlerResult {
     let sent = screen
         .bot()
         .send_message(screen.chat_id(), texts::EXTRA_ATTEMPTS_QUESTION)

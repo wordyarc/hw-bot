@@ -182,9 +182,7 @@ fn the_student_list_stays_usable_under_an_opened_grades_card() {
         list: Some(list.clone()),
     });
 
-    let Some((StudentListPurpose::Grades { course_id: chosen }, kept)) =
-        card.choosing_student(MessageId(9), other)
-    else {
+    let Some((chosen, kept)) = card.choosing_student(MessageId(9), other) else {
         panic!("the list under the card must stay usable");
     };
     assert_eq!((chosen, kept), (course_id, list));
@@ -558,28 +556,22 @@ fn a_score_is_taken_only_while_the_same_submission_awaits_it() {
 }
 
 #[test]
-fn an_extra_attempt_student_must_come_from_the_shown_list() {
-    let assignment_id = AssignmentId::new();
+fn a_gradebook_student_must_come_from_the_shown_list() {
+    let course_id = TeachingCourseId::new();
     let (shown, other) = (UserId::new(), UserId::new());
     let state = BotState::Flow(FlowState::ChoosingStudent {
         message_id: MessageId(10),
-        purpose: StudentListPurpose::ExtraAttempts { assignment_id },
+        course_id,
         student_ids: vec![shown],
     });
 
-    let Some((
-        StudentListPurpose::ExtraAttempts {
-            assignment_id: chosen,
-        },
-        list,
-    )) = state.choosing_student(MessageId(10), shown)
-    else {
-        panic!("a listed student must be chosen for extra attempts");
+    let Some((chosen, list)) = state.choosing_student(MessageId(10), shown) else {
+        panic!("a listed student must be chosen for the grades card");
     };
     assert_eq!(
         (chosen, list),
         (
-            assignment_id,
+            course_id,
             StudentList {
                 message_id: MessageId(10),
                 student_ids: vec![shown],
@@ -600,7 +592,7 @@ fn an_attempt_amount_requires_the_current_amount_question() {
     });
     let choosing = BotState::Flow(FlowState::ChoosingStudent {
         message_id: MessageId(10),
-        purpose: StudentListPurpose::ExtraAttempts { assignment_id },
+        course_id: TeachingCourseId::new(),
         student_ids: vec![student_id],
     });
 
@@ -937,9 +929,7 @@ fn registration_review_decisions_confirmations_and_forms_are_abandoned_silently(
         },
         FlowState::ChoosingStudent {
             message_id: MessageId(10),
-            purpose: StudentListPurpose::ExtraAttempts {
-                assignment_id: AssignmentId::new(),
-            },
+            course_id: TeachingCourseId::new(),
             student_ids: Vec::new(),
         },
     ];
@@ -1069,7 +1059,7 @@ fn typed_text_on_a_button_screen_is_answered_with_a_hint_naming_its_buttons() {
         (
             BotState::Flow(FlowState::ChoosingStudent {
                 message_id: MessageId(10),
-                purpose: StudentListPurpose::Grades { course_id },
+                course_id,
                 student_ids: Vec::new(),
             }),
             texts::CHOOSE_STUDENT,

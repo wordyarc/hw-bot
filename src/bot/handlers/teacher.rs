@@ -14,8 +14,10 @@ mod gradebook;
 mod invites;
 mod makeup;
 mod roster;
+mod student_work;
 mod terms;
 
+pub(super) use attempts::ask_attempt_amount;
 pub(super) use attempts::handle_extra_attempts;
 pub(super) use attempts::select_student;
 pub(super) use attempts::show_students_page;
@@ -44,6 +46,10 @@ pub(super) use makeup::{
     handle_form as handle_makeup_form, open as open_makeup, submit_text as submit_makeup_text,
 };
 pub(super) use roster::show_roster_page;
+pub(super) use student_work::{
+    attempt as send_attempt_text, open as open_student_work, page as student_work_page,
+    show_student_assignments_page,
+};
 pub(super) use terms::{
     begin_terms_edit, confirm_exit, handle_amount as handle_terms_amount, handle_duration_periods,
     handle_late_policy, handle_makeup, handle_period, handle_terms, stay_in_terms, submit_terms,

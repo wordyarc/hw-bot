@@ -6,7 +6,7 @@ use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton
 use super::render::button_label;
 use crate::app::{
     AssignmentStudentSummary, CourseStudent, OfferedCourse, PendingSubmission, StudentAssignment,
-    SubjectQueue, TeachingCourseDetails,
+    StudentAssignmentState, StudentWork, SubjectQueue, TeachingCourseDetails,
 };
 use crate::bot::assignment_form::{
     AssignmentTerms, CompleteTerms, TermsForm, TermsStep, TermsTarget,
@@ -23,7 +23,7 @@ use crate::bot::timezone::BotTimezone;
 use crate::domain::{
     Assignment, AssignmentId, AssignmentStatus, CourseMakeup, DeductedFrom, Grading,
     ReviewDecision, Role, StoredFileMetadata, StudentGroup, StudentGroupId, SubjectId,
-    SubmissionId, SubmissionKind, TeachingCourseId, UserId,
+    SubmissionId, SubmissionKind, SubmissionStatus, TeachingCourseId, UserId,
 };
 
 pub(super) type Row = Vec<InlineKeyboardButton>;
@@ -296,14 +296,23 @@ pub(crate) fn submission_history_keyboard(
 pub(crate) struct ReviewButtons {
     pub(crate) accept: Option<String>,
     pub(crate) rework: bool,
+    pub(crate) submissions: u16,
 }
 
-pub(crate) fn review_keyboard(
-    submission_id: SubmissionId,
-    course_id: TeachingCourseId,
-    student_id: UserId,
-    buttons: ReviewButtons,
-) -> InlineKeyboardMarkup {
+pub(crate) struct ReviewedWork {
+    pub(crate) submission_id: SubmissionId,
+    pub(crate) course_id: TeachingCourseId,
+    pub(crate) assignment_id: AssignmentId,
+    pub(crate) student_id: UserId,
+}
+
+pub(crate) fn review_keyboard(work: ReviewedWork, buttons: ReviewButtons) -> InlineKeyboardMarkup {
+    let ReviewedWork {
+        submission_id,
+        course_id,
+        assignment_id,
+        student_id,
+    } = work;
     let review = |decision| {
         FlowAction::Review {
             decision,
@@ -323,6 +332,109 @@ pub(crate) fn review_keyboard(
         ));
     }
     rows.push(vec![student_contact_button(course_id, student_id)]);
+    if buttons.submissions > 1 {
+        rows.push(row(
+            texts::all_submissions_button(buttons.submissions),
+            InformationalAction::OpenStudentWork {
+                assignment_id,
+                student_id,
+            }
+            .callback(),
+        ));
+    }
+    InlineKeyboardMarkup::new(rows)
+}
+
+pub(crate) fn student_work_keyboard(work: &StudentWork) -> InlineKeyboardMarkup {
+    let assignment_id = work.assignment.id();
+    let student_id = work.student.id();
+    let attempts: Vec<_> = work
+        .submissions
+        .items
+        .iter()
+        .filter(|row| row.status != SubmissionStatus::Withdrawn)
+        .map(|row| {
+            button(
+                texts::attempt_button(row.attempt_number),
+                InformationalAction::Attempt(row.submission_id).callback(),
+            )
+        })
+        .collect();
+    let mut rows: Vec<Row> = attempts
+        .chunks(ATTEMPT_BUTTONS_PER_ROW)
+        .map(<[_]>::to_vec)
+        .collect();
+    if let Some(pending) = work.pending {
+        rows.push(row(
+            texts::BUTTON_REVIEW_FROM_HISTORY,
+            ReplayableAction::ReviewFromHistory(pending).callback(),
+        ));
+    }
+    rows.push(row(
+        texts::BUTTON_GRANT_ATTEMPTS,
+        ReplayableAction::GrantAttempts(assignment_id, student_id).callback(),
+    ));
+    rows.push(vec![student_contact_button(
+        work.assignment.teaching_course_id(),
+        student_id,
+    )]);
+    let page = |page| {
+        InformationalAction::StudentWorkPage {
+            assignment_id,
+            student_id,
+            page,
+        }
+        .callback()
+    };
+    let submissions = &work.submissions;
+    let navigation: Row = if submissions.items.is_empty() && submissions.page > 0 {
+        vec![button(texts::BUTTON_FIRST_PAGE, page(0))]
+    } else {
+        submissions
+            .page
+            .checked_sub(1)
+            .map(|previous| button(texts::BUTTON_PREVIOUS_PAGE, page(previous)))
+            .into_iter()
+            .chain(
+                submissions
+                    .next_page
+                    .map(|next| button(texts::BUTTON_NEXT_PAGE, page(next))),
+            )
+            .collect()
+    };
+    if !navigation.is_empty() {
+        rows.push(navigation);
+    }
+    InlineKeyboardMarkup::new(rows)
+}
+
+const ATTEMPT_BUTTONS_PER_ROW: usize = 5;
+
+pub(crate) fn student_work_assignments_keyboard(
+    course_id: TeachingCourseId,
+    student_id: UserId,
+    assignments: &[StudentAssignmentState],
+) -> InlineKeyboardMarkup {
+    let mut rows: Vec<Row> = assignments
+        .iter()
+        .map(|state| {
+            row(
+                button_label(&texts::student_assignment_button(
+                    state.assignment.status(),
+                    state.assignment.title().as_str(),
+                )),
+                InformationalAction::OpenStudentWork {
+                    assignment_id: state.assignment.id(),
+                    student_id,
+                }
+                .callback(),
+            )
+        })
+        .collect();
+    rows.push(row(
+        texts::BUTTON_BACK_TO_GRADES,
+        ReplayableAction::Page(PageTarget::StudentGrades(course_id, student_id), 0).callback(),
+    ));
     InlineKeyboardMarkup::new(rows)
 }
 
@@ -460,7 +572,14 @@ pub(crate) fn student_grades_keyboard(
     student_id: UserId,
     grant_makeup: bool,
 ) -> InlineKeyboardMarkup {
-    let mut rows = vec![vec![student_contact_button(course_id, student_id)]];
+    let mut rows = vec![
+        vec![student_contact_button(course_id, student_id)],
+        row(
+            texts::BUTTON_STUDENT_ASSIGNMENTS,
+            ReplayableAction::Page(PageTarget::StudentAssignments(course_id, student_id), 0)
+                .callback(),
+        ),
+    ];
     if grant_makeup {
         rows.push(row(
             texts::BUTTON_GRANT_MAKEUP,
@@ -658,7 +777,7 @@ pub(crate) fn assignment_actions_keyboard(
             ReplayableAction::AssignmentFiles(assignment_id).callback(),
         ),
         row(
-            texts::BUTTON_GRANT_ATTEMPTS,
+            texts::BUTTON_STUDENT_WORKS,
             ReplayableAction::Page(PageTarget::Students(assignment_id), 0).callback(),
         ),
         row(
@@ -1384,9 +1503,12 @@ pub(crate) fn gradebook_students_keyboard(
     students: &[CourseStudent],
 ) -> InlineKeyboardMarkup {
     students_keyboard(
-        students
-            .iter()
-            .map(|student| (student.student_id, student.display_name.as_str())),
+        students.iter().map(|student| {
+            (
+                student.display_name.as_str(),
+                FlowAction::SelectStudent(student.student_id).callback(),
+            )
+        }),
         row(
             texts::BUTTON_BACK_TO_COURSE,
             ReplayableAction::Page(PageTarget::Course(course_id), 0).callback(),
@@ -1411,10 +1533,16 @@ pub(crate) fn assignment_students_keyboard(
         })
         .collect();
     students_keyboard(
-        students
-            .iter()
-            .zip(&names)
-            .map(|(item, name)| (item.student.id(), name.as_str())),
+        students.iter().zip(&names).map(|(item, name)| {
+            (
+                name.as_str(),
+                InformationalAction::OpenStudentWork {
+                    assignment_id,
+                    student_id: item.student.id(),
+                }
+                .callback(),
+            )
+        }),
         row(
             texts::BUTTON_BACK_TO_ASSIGNMENT,
             ReplayableAction::ManageAssignment(assignment_id).callback(),
@@ -1423,16 +1551,11 @@ pub(crate) fn assignment_students_keyboard(
 }
 
 fn students_keyboard<'a>(
-    students: impl Iterator<Item = (UserId, &'a str)>,
+    students: impl Iterator<Item = (&'a str, String)>,
     back: Row,
 ) -> InlineKeyboardMarkup {
     let mut rows: Vec<Row> = students
-        .map(|(student_id, name)| {
-            row(
-                button_label(&texts::student_button(name)),
-                FlowAction::SelectStudent(student_id).callback(),
-            )
-        })
+        .map(|(name, callback)| row(button_label(&texts::student_button(name)), callback))
         .collect();
     rows.push(back);
 

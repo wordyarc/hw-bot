@@ -37,7 +37,7 @@ pub use makeup::{
 };
 pub use submission::{
     Grade, Resubmission, Review, ReviewDecision, ReviewScore, Submission, SubmissionHistory,
-    SubmissionKind, SubmissionStart, SubmissionStatus, Submitter,
+    SubmissionKind, SubmissionStart, SubmissionStatus, Submitter, counted,
 };
 pub use text::{
     ASSIGNMENT_TITLE_MAX_LEN, DISPLAY_NAME_MAX_LEN, NonEmptyString, STUDENT_GROUP_CODE_MAX_LEN,
