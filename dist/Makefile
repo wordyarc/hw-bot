@@ -41,7 +41,7 @@ prune:
 	find backups -name 'hw-bot-*.dump*' -mtime +14 \
 		! -name "$${last##*/}" ! -name "$${last##*/}.sha256" -delete
 	ls -dt releases/*/ | tail -n +4 | xargs -r rm -rf
-	docker image prune -f
+	docker image prune -a -f
 
 restart:
 	$(compose) up -d --no-deps --force-recreate $(wait) app
