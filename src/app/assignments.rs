@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::app::access::{
     ManagedAssignment, load_managed_assignment, load_managed_assignment_on, load_managed_course,
@@ -11,9 +11,9 @@ use crate::app::{Actor, AppError, AppResult, OpenedFile, Required};
 use crate::db;
 use crate::domain::{
     Assignment, AssignmentId, AssignmentStatus, DomainError, DomainResult, Grading, LatePolicy,
-    MakeupOffer, MakeupPool, MakeupTerms, NewAssignment, StudentAssignmentProgress, StudentGroupId,
-    Subject, Submission, SubmissionHistory, SubmissionId, SubmissionKind, SubmissionStart,
-    SubmissionStatus, TeachingCourse, TeachingCourseId, User, UserId, counted,
+    MakeupOffer, MakeupPool, MakeupTerms, NewAssignment, Participation, StudentAssignmentProgress,
+    StudentGroupId, Subject, Submission, SubmissionHistory, SubmissionId, SubmissionKind,
+    SubmissionStart, SubmissionStatus, TeachingCourse, TeachingCourseId, User, UserId, counted,
 };
 use crate::pagination::{Page, PageRequest};
 use crate::read_models::{
@@ -243,24 +243,21 @@ impl AssignmentService {
     ) -> AppResult<StudentAssignmentProgress> {
         let mut tx = self.pool.begin().await?;
 
-        let ManagedAssignment {
-            actor,
-            course,
-            stored: VersionedAssignment { assignment, .. },
-        } = load_managed_assignment_on(
+        let (
+            ManagedAssignment {
+                actor,
+                course,
+                stored: VersionedAssignment { assignment, .. },
+            },
+            student,
+            participation,
+        ) = load_attempt_recipient_on(
             &mut tx,
             command.actor,
             command.assignment_id,
-            "grant extra attempts",
+            command.student_id,
         )
         .await?;
-
-        let student = db::users::find_by_id(&mut *tx, command.student_id)
-            .await?
-            .required("student")?;
-
-        let participation =
-            db::enrollments::participation(&mut *tx, course.id(), student.id()).await?;
 
         let extra_attempts =
             db::attempts::lock_or_create(&mut tx, assignment.id(), student.id()).await?;
@@ -273,6 +270,20 @@ impl AssignmentService {
         tx.commit().await?;
 
         Ok(progress)
+    }
+
+    pub async fn ensure_attempt_grant(
+        &self,
+        actor: Actor,
+        assignment_id: AssignmentId,
+        student_id: UserId,
+    ) -> AppResult<()> {
+        let mut connection = self.pool.acquire().await?;
+        let (ManagedAssignment { stored, .. }, student, participation) =
+            load_attempt_recipient_on(&mut connection, actor, assignment_id, student_id).await?;
+        StudentAssignmentProgress::ensure_recipient(&stored.assignment, &student, participation)?;
+
+        Ok(())
     }
 
     pub async fn list_for_student(
@@ -659,6 +670,28 @@ impl AssignmentService {
 
         Ok(assignment)
     }
+}
+
+async fn load_attempt_recipient_on(
+    connection: &mut PgConnection,
+    actor: Actor,
+    assignment_id: AssignmentId,
+    student_id: UserId,
+) -> AppResult<(ManagedAssignment, User, Participation)> {
+    let managed = load_managed_assignment_on(
+        &mut *connection,
+        actor,
+        assignment_id,
+        "grant extra attempts",
+    )
+    .await?;
+    let student = db::users::find_by_id(&mut *connection, student_id)
+        .await?
+        .required("student")?;
+    let participation =
+        db::enrollments::participation(&mut *connection, managed.course.id(), student.id()).await?;
+
+    Ok((managed, student, participation))
 }
 
 pub(crate) async fn load_student_assignment(

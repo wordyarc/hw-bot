@@ -462,6 +462,29 @@ async fn a_grant_from_the_card_adds_an_attempt_to_its_student() {
 }
 
 #[tokio::test]
+async fn a_grant_from_an_old_card_after_removal_from_the_course_is_refused_without_the_question() {
+    let app = TestApp::start().await;
+    let telegram = TelegramScenario::new().await;
+    let (cancellation, mut task) = start_bot(&app, &telegram.server);
+    open_student_work(&app, &telegram, app.assignment(), student(&app)).await;
+    let grant = telegram
+        .button_matching(app.teacher(), |data| {
+            data.starts_with(callbacks::GRANT_ATTEMPTS_PREFIX)
+        })
+        .await;
+
+    app.add_course_teacher("Colleague").await;
+    app.remove_course_teacher(&app.fixture.teacher).await;
+    telegram.click(app.teacher(), &grant);
+    telegram.flush(app.teacher()).await;
+    stop_bot(cancellation, &mut task).await;
+
+    let sent = telegram.texts(app.teacher());
+    assert!(sent.contains(&app_error_message(ErrorCode::PermissionDenied).to_owned()));
+    assert!(!sent.contains(&texts::EXTRA_ATTEMPTS_QUESTION.to_owned()));
+}
+
+#[tokio::test]
 async fn a_grant_from_a_card_shown_before_a_restart_asks_for_the_amount() {
     let app = TestApp::start().await;
     let telegram = TelegramScenario::new().await;

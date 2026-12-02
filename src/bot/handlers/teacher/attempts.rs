@@ -103,6 +103,11 @@ pub(crate) async fn ask_attempt_amount(
     assignment_id: AssignmentId,
     student_id: UserId,
 ) -> HandlerResult {
+    screen
+        .services()
+        .assignments
+        .ensure_attempt_grant(screen.actor(), assignment_id, student_id)
+        .await?;
     let sent = screen
         .bot()
         .send_message(screen.chat_id(), texts::EXTRA_ATTEMPTS_QUESTION)

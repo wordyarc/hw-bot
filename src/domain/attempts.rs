@@ -18,6 +18,21 @@ impl StudentAssignmentProgress {
         participation: Participation,
         extra_attempts: u16,
     ) -> DomainResult<Self> {
+        Self::ensure_recipient(assignment, student, participation)?;
+        ensure_total_attempts(assignment.max_attempts(), extra_attempts)?;
+
+        Ok(Self {
+            assignment_id: assignment.id(),
+            student_id: student.id(),
+            extra_attempts,
+        })
+    }
+
+    pub fn ensure_recipient(
+        assignment: &Assignment,
+        student: &User,
+        participation: Participation,
+    ) -> DomainResult<()> {
         if !student.role().can_submit_homework() {
             return Err(DomainError::PermissionDenied {
                 action: "receive extra attempts",
@@ -28,13 +43,7 @@ impl StudentAssignmentProgress {
             return Err(DomainError::StudentDoesNotBelongToAssignmentGroup);
         }
 
-        ensure_total_attempts(assignment.max_attempts(), extra_attempts)?;
-
-        Ok(Self {
-            assignment_id: assignment.id(),
-            student_id: student.id(),
-            extra_attempts,
-        })
+        Ok(())
     }
 
     pub fn grant_extra_attempts(

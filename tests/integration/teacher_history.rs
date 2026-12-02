@@ -265,8 +265,18 @@ async fn a_student_of_a_group_without_the_assignment_is_refused_like_a_grant() {
         })
         .await
         .unwrap_err();
+    let asked = app
+        .application
+        .assignments
+        .ensure_attempt_grant(
+            app.teacher_actor(),
+            only_second.id(),
+            app.fixture.student.id(),
+        )
+        .await
+        .unwrap_err();
 
-    for error in [read, granted] {
+    for error in [read, granted, asked] {
         assert!(
             matches!(
                 error,

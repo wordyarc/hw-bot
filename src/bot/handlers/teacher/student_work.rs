@@ -184,10 +184,12 @@ fn card_text(work: &StudentWork, timezone: &BotTimezone) -> String {
 
 fn row_lines(row: &StudentWorkRow, timezone: &BotTimezone) -> Vec<String> {
     if let Some(withdrawn_at) = row.withdrawn_at {
-        return vec![texts::withdrawn_row(
+        let mut lines = vec![texts::withdrawn_row(
             row.attempt_number,
             &timezone.format_moment(withdrawn_at),
         )];
+        lines.extend(texts::grade_line(row.kind, None));
+        return lines;
     }
     let mut lines = vec![texts::student_work_row(
         row.attempt_number,
@@ -346,6 +348,19 @@ mod tests {
             text(&withdrawn),
             texts::withdrawn_row(2, &vladivostok().format_moment(withdrawn_at))
         );
+    }
+
+    #[test]
+    fn a_withdrawn_makeup_keeps_its_makeup_mark() {
+        let withdrawn = StudentWorkRow {
+            kind: SubmissionKind::Makeup,
+            withdrawn_at: Some(t0() + Duration::hours(3)),
+            reviewer_name: None,
+            review_comment: None,
+            ..row(SubmissionStatus::Withdrawn)
+        };
+
+        assert!(text(&withdrawn).contains(texts::MAKEUP_MARK));
     }
 
     #[test]
